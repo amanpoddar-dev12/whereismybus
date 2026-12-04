@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Search, Star } from 'lucide-react';
+import { Home, QrCode, Search, Star } from 'lucide-react';
 import { useTransit } from '../context/TransitContext';
 import { ActiveTab } from '../types/transit';
 import { cn } from './ui/primitives';
@@ -10,11 +10,13 @@ export const BottomNavBar: React.FC = () => {
     setActiveTab,
     alarms,
     favoriteRoutes,
+    tickets,
     closeLiveTracking,
   } = useTransit();
 
   const activeAlarmCount = alarms.filter((a) => a.active && !a.triggered).length;
   const savedTotal = favoriteRoutes.length + activeAlarmCount;
+  const activeTicketCount = tickets.filter((t) => t.expiresAt > Date.now()).length;
 
   const navItems: Array<{
     id: ActiveTab;
@@ -29,7 +31,7 @@ export const BottomNavBar: React.FC = () => {
     },
     {
       id: 'search',
-      label: 'Search & Routes',
+      label: 'Routes',
       icon: <Search className="h-[19px] w-[19px]" />,
     },
     {
@@ -38,6 +40,12 @@ export const BottomNavBar: React.FC = () => {
       icon: <Star className="h-[19px] w-[19px]" />,
       badge: savedTotal > 0 ? savedTotal : undefined,
     },
+    {
+      id: 'tickets',
+      label: 'Passes',
+      icon: <QrCode className="h-[19px] w-[19px]" />,
+      badge: activeTicketCount > 0 ? activeTicketCount : undefined,
+    },
   ];
 
   return (
@@ -45,7 +53,7 @@ export const BottomNavBar: React.FC = () => {
       aria-label="Mobile Navigation"
       className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-border bg-card/95 backdrop-blur-md pb-safe transition-colors"
     >
-      <div className="mx-auto grid max-w-lg grid-cols-3 px-2 pt-1">
+      <div className="mx-auto grid max-w-lg grid-cols-4 px-2 pt-1">
         {navItems.map((item) => {
           const isActive = activeTab === item.id;
           return (

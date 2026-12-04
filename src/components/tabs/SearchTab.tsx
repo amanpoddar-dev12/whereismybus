@@ -1,8 +1,6 @@
-import React, { Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
-  ChevronDown,
-  ChevronUp,
   History,
   MapPin,
   Mic,
@@ -28,23 +26,15 @@ import {
   inferBusServiceCategory,
 } from '../../utils/transitHelpers';
 import { RecommendedRouteCard } from '../RecommendedRouteCard';
-import { SmartSearchHero } from '../SmartSearchHero';
-import { PlannedJourneysPanel } from '../PlannedJourneysPanel';
-import { MapCanvasSkeleton } from '../maps/MapCanvasSkeleton';
 import { Badge, cn, SegmentedTabs, StatusDot } from '../ui/primitives';
 
-// On-Demand Journey Map Preview (loaded ONLY when user taps "View Route on Map")
-const LazyUnifiedTransitMap = React.lazy(
-  () => import('../maps/UnifiedTransitMap')
-);
-
 const SEARCH_HISTORY_KEY = 'wimb_bus_search_history_v1';
-const POPULAR_LINES = ['216', '113M', '10H', '222A', '49M', 'AC Vajra'];
 
 type CategoryFilter = 'all' | BusServiceCategory | 'women_free';
 
 export const SearchTab: React.FC = () => {
   const {
+    city,
     cityPresetId,
     allAreaStops,
     routes,
@@ -57,35 +47,36 @@ export const SearchTab: React.FC = () => {
     toggleSavedRoute,
     routeSortBy,
     setRouteSortBy,
-    originCoords,
-    destinationCoords,
-    previewJourney,
+    setActiveTab,
     setVoiceModalOpen,
   } = useTransit();
 
   const [debouncedQuery, setDebouncedQuery] = useState<string>(searchFilterQuery);
   const [isSuggestOpen, setIsSuggestOpen] = useState<boolean>(false);
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
-  const [showTripPlanner, setShowTripPlanner] = useState<boolean>(
-    Boolean(originCoords && destinationCoords)
-  );
-  const [showJourneyMapModal, setShowJourneyMapModal] = useState<boolean>(false);
   const [history, setHistory] = usePersistedState<string[]>(SEARCH_HISTORY_KEY, []);
   const [visibleCount, setVisibleCount] = useState<number>(25);
 
   const listboxId = useId();
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
 
+  const popularLines = useMemo(() => {
+    const seen = new Set<string>();
+    const nums: string[] = [];
+    for (const r of routes) {
+      const n = r.routeNumber?.trim();
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      nums.push(n);
+      if (nums.length >= 6) break;
+    }
+    return nums;
+  }, [routes]);
+
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(searchFilterQuery), 140);
     return () => clearTimeout(t);
   }, [searchFilterQuery]);
-
-  useEffect(() => {
-    if (originCoords && destinationCoords) {
-      setShowTripPlanner(true);
-    }
-  }, [destinationCoords, originCoords]);
 
   useEffect(() => {
     const onOutside = (ev: MouseEvent) => {
@@ -157,28 +148,17 @@ export const SearchTab: React.FC = () => {
             Search &amp; Routes
           </h1>
           <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
-            Find any bus by route number (e.g. 216, 113M, 10H, AC Vajra) or stop name
+            Find any {city.name} bus by route number or stop name
           </p>
         </div>
 
         <button
           type="button"
-          aria-expanded={showTripPlanner}
-          onClick={() => setShowTripPlanner(!showTripPlanner)}
-          className={cn(
-            'inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors shrink-0',
-            showTripPlanner
-              ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-              : 'border-zinc-300 bg-white text-zinc-900 shadow-subtle hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'
-          )}
+          onClick={() => setActiveTab('home')}
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 text-xs font-semibold text-zinc-900 shadow-subtle transition-colors hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 shrink-0"
         >
           <RouteIcon className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-          <span>Origin ➔ Dest</span>
-          {showTripPlanner ? (
-            <ChevronUp className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5" />
-          )}
+          <span>Plan From → To</span>
         </button>
       </div>
 
@@ -214,7 +194,11 @@ export const SearchTab: React.FC = () => {
                 trackBusRoute(matchedRoutes[0], 0, false);
               }
             }}
-            placeholder="Bus number (216, 113M, 10H, AC Vajra) or stop name…"
+            placeholder={
+              popularLines.length > 0
+                ? `Search bus number (${popularLines.slice(0, 3).join(', ')}) or stop name…`
+                : `Search ${city.name} bus number or stop name…`
+            }
             className="w-full min-w-0 bg-transparent py-3 text-sm font-medium text-zinc-950 dark:text-zinc-100 placeholder:font-normal placeholder:text-zinc-500 dark:placeholder:text-zinc-500 focus:outline-none"
           />
 
@@ -276,24 +260,26 @@ export const SearchTab: React.FC = () => {
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 mr-1">
-                    Popular:
-                  </span>
-                  {POPULAR_LINES.map((num) => (
-                    <button
-                      key={num}
-                      type="button"
-                      onClick={() => {
-                        setSearchFilterQuery(num);
-                        setDebouncedQuery(num);
-                      }}
-                      className="min-h-[34px] rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 hover:border-zinc-900 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-400 dark:hover:text-white"
-                    >
-                      {num}
-                    </button>
-                  ))}
-                </div>
+                {popularLines.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 mr-1">
+                      Active in {city.name}:
+                    </span>
+                    {popularLines.map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => {
+                          setSearchFilterQuery(num);
+                          setDebouncedQuery(num);
+                        }}
+                        className="min-h-[34px] rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 hover:border-zinc-900 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-400 dark:hover:text-white"
+                      >
+                        {num}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -435,18 +421,6 @@ export const SearchTab: React.FC = () => {
         )}
       </div>
 
-      {/* Optional Expandable Origin -> Destination Trip Planner */}
-      {showTripPlanner && (
-        <div className="w-full max-w-full rounded-xl border border-border bg-card shadow-subtle">
-          <SmartSearchHero />
-        </div>
-      )}
-
-      {/* Multi-Time-Slot Planned Journeys (shown when Origin & Destination are set) */}
-      <PlannedJourneysPanel
-        onPreviewMapRequested={() => setShowJourneyMapModal(true)}
-      />
-
       {/* Category Filter Pills & Sort Controls */}
       <div className="space-y-3 w-full max-w-full min-w-0">
         <div
@@ -534,41 +508,6 @@ export const SearchTab: React.FC = () => {
         </div>
       )}
 
-      {/* Contextual On-Demand Journey Map Overlay (Loaded ONLY when user taps "View Route on Map") */}
-      {showJourneyMapModal && previewJourney && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Route corridor map preview"
-          className="fixed inset-0 z-50 flex flex-col bg-zinc-950/65 backdrop-blur-sm p-3 sm:p-6"
-        >
-          <div className="mx-auto flex h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-elevated">
-            <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-zinc-950 dark:text-white truncate">
-                  {previewJourney.summaryLabel}
-                </h3>
-                <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                  On-demand corridor map preview
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowJourneyMapModal(false)}
-                aria-label="Close map preview"
-                className="flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-300 bg-zinc-100 text-zinc-800 hover:bg-zinc-200 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 relative">
-              <Suspense fallback={<MapCanvasSkeleton />}>
-                <LazyUnifiedTransitMap />
-              </Suspense>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

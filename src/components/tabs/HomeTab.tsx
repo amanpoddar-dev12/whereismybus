@@ -139,7 +139,10 @@ export const HomeTab: React.FC = () => {
 
           <div className="flex items-center gap-2 shrink-0">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-400 tabular-nums">
-              <StatusDot tone="live" pulse />
+              <StatusDot
+                tone={apiError ? 'warning' : isLoadingRoutes ? 'neutral' : 'live'}
+                pulse={!apiError && !isLoadingRoutes}
+              />
               <span>
                 {lastUpdatedTimestamp.toLocaleTimeString('en-IN', {
                   hour: '2-digit',

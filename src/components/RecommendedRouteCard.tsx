@@ -122,16 +122,16 @@ export const RecommendedRouteCard: React.FC<RecommendedRouteCardProps> = ({
           </button>
 
           <div className="min-w-0 flex-1 overflow-hidden">
-            {/* Origin -> Destination: wraps cleanly on narrow screens (< 380px), tap for full preview */}
+            {/* Origin -> Destination: tapping opens live timeline directly; dedicated button toggles full corridor text */}
             <button
               type="button"
-              onClick={() => setExpandFullCorridor((prev) => !prev)}
-              title={`${route.origin} → ${route.destination}`}
+              onClick={() => handleOpenTimeline(0)}
+              title={`Track ${route.operator} ${route.routeNumber}: ${route.origin} → ${route.destination}`}
               className="block w-full max-w-full text-left focus:outline-none group"
             >
               <h3
                 className={cn(
-                  'text-xs sm:text-[15px] font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-snug [overflow-wrap:anywhere] group-hover:text-zinc-700 dark:group-hover:text-zinc-300',
+                  'text-xs sm:text-[15px] font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-snug [overflow-wrap:anywhere] group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors',
                   !expandFullCorridor && 'line-clamp-2'
                 )}
               >
@@ -143,6 +143,18 @@ export const RecommendedRouteCard: React.FC<RecommendedRouteCardProps> = ({
                 <span>{route.destination}</span>
               </h3>
             </button>
+            {route.origin.length + route.destination.length > 42 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExpandFullCorridor((prev) => !prev);
+                }}
+                className="mt-0.5 text-[10px] font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200 underline underline-offset-2"
+              >
+                {expandFullCorridor ? 'Show less' : 'Full route name'}
+              </button>
+            )}
 
             {/* Boarding Stop & Walking Distance (strictly bounded for long location stop names) */}
             <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-400 min-w-0 max-w-full overflow-hidden">

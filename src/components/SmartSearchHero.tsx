@@ -65,6 +65,7 @@ export const SmartSearchHero: React.FC = () => {
 
   const [showNearbyDrawer, setShowNearbyDrawer] = useState<boolean>(false);
   const [showCustomTimePicker, setShowCustomTimePicker] = useState<boolean>(false);
+  const [showFiltersDrawer, setShowFiltersDrawer] = useState<boolean>(false);
   const [activeOffsetPill, setActiveOffsetPill] = useState<number | null>(0);
 
   const listboxId = useId();
@@ -603,73 +604,83 @@ export const SmartSearchHero: React.FC = () => {
           )}
         </div>
 
-        {/* Clean Single-Row Toolbar: Departure Time + Filters */}
+        {/* Compact Single-Row Summary Bar: Departure Time + Filters Toggle */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 max-w-full">
-          {/* Departure Timing Controls */}
-          <div className="flex max-w-full items-center gap-1 overflow-x-auto no-scrollbar">
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-400 mr-1 shrink-0">
-              <Clock className="h-3.5 w-3.5 text-zinc-600 dark:text-zinc-500" />
-            </span>
-
-            {(
-              [
-                { label: 'Leave now', mins: 0 },
-                { label: '+15m', mins: 15 },
-                { label: '+30m', mins: 30 },
-                { label: '+1h', mins: 60 },
-              ] as const
-            ).map((preset) => {
-              const isSelected =
-                (preset.mins === 0 && departureTimeMode === 'now') ||
-                (preset.mins > 0 &&
-                  departureTimeMode !== 'now' &&
-                  activeOffsetPill === preset.mins);
-              return (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => {
-                    setActiveOffsetPill(preset.mins);
-                    setShowCustomTimePicker(false);
-                    applyQuickTimeOffset(preset.mins);
-                  }}
-                  className={cn(
-                    'shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors tabular-nums',
-                    isSelected
-                      ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-                      : 'border-zinc-300 bg-zinc-100 text-zinc-800 hover:border-zinc-400 hover:bg-zinc-200/80 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700 dark:hover:text-white'
-                  )}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               aria-expanded={showCustomTimePicker}
-              onClick={() => setShowCustomTimePicker(!showCustomTimePicker)}
+              onClick={() => {
+                setShowCustomTimePicker((v) => !v);
+                setShowFiltersDrawer(false);
+              }}
               className={cn(
-                'shrink-0 inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors tabular-nums',
-                showCustomTimePicker ||
-                  (departureTimeMode !== 'now' && activeOffsetPill === null)
+                'inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors tabular-nums',
+                showCustomTimePicker || departureTimeMode !== 'now'
                   ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-                  : 'border-zinc-300 bg-zinc-100 text-zinc-800 hover:border-zinc-400 hover:bg-zinc-200/80 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700 dark:hover:text-white'
+                  : 'border-zinc-300 bg-zinc-100 text-zinc-800 hover:border-zinc-400 hover:bg-zinc-200/80 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'
+              )}
+            >
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {departureTimeMode === 'now'
+                  ? 'Leave now'
+                  : activeOffsetPill
+                  ? `In +${activeOffsetPill}m`
+                  : customDepartureIso
+                  ? `${departureTimeMode === 'arrive_by' ? 'Arrive' : 'Depart'} ${formatIsoToIndianTime(customDepartureIso)}`
+                  : 'Scheduled'}
+              </span>
+              <ChevronDown className={cn('h-3 w-3 transition-transform', showCustomTimePicker && 'rotate-180')} />
+            </button>
+
+            <button
+              type="button"
+              aria-expanded={showFiltersDrawer}
+              onClick={() => {
+                setShowFiltersDrawer((v) => !v);
+                setShowCustomTimePicker(false);
+              }}
+              className={cn(
+                'inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors tabular-nums',
+                showFiltersDrawer || activeQuickFilters.length > 0
+                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                  : 'border-zinc-300 bg-zinc-100 text-zinc-800 hover:border-zinc-400 hover:bg-zinc-200/80 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'
               )}
             >
               <span>
-                {departureTimeMode !== 'now' && customDepartureIso
-                  ? `${
-                      departureTimeMode === 'arrive_by' ? 'Arrive' : 'Depart'
-                    } ${formatIsoToIndianTime(customDepartureIso)}`
-                  : 'Schedule'}
+                Filters{activeQuickFilters.length > 0 ? ` (${activeQuickFilters.length})` : ''}
               </span>
-              <ChevronDown className="h-3 w-3" />
+              <ChevronDown className={cn('h-3 w-3 transition-transform', showFiltersDrawer && 'rotate-180')} />
             </button>
           </div>
 
-          {/* Understated Filter Pills */}
-          <div className="flex max-w-full items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {(originQuery ||
+            destinationQuery ||
+            departureTimeMode !== 'now' ||
+            activeQuickFilters.length > 0) && (
+            <button
+              type="button"
+              onClick={() => {
+                clearSearch();
+                setActiveOffsetPill(0);
+                setShowCustomTimePicker(false);
+                setShowFiltersDrawer(false);
+                if (departureTimeMode !== 'now') {
+                  setDepartureSchedule('now', null);
+                }
+                activeQuickFilters.forEach((f) => toggleQuickFilter(f));
+              }}
+              className="shrink-0 px-2 py-1 text-xs font-semibold text-zinc-700 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white underline underline-offset-2"
+            >
+              Reset
+            </button>
+          )}
+        </div>
+
+        {/* Expandable Quick Filters Drawer */}
+        {showFiltersDrawer && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-300 bg-zinc-100/80 dark:border-zinc-800 dark:bg-zinc-900 p-2.5">
             {quickChips.map((chip) => {
               const isActive = activeQuickFilters.includes(chip.id);
               return (
@@ -682,79 +693,93 @@ export const SmartSearchHero: React.FC = () => {
                     'shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
                     isActive
                       ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-                      : 'border-zinc-300 bg-zinc-100 text-zinc-800 hover:border-zinc-400 hover:bg-zinc-200/80 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:text-white'
+                      : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-zinc-600'
                   )}
                 >
                   {chip.label}
                 </button>
               );
             })}
-
-            {(originQuery ||
-              destinationQuery ||
-              departureTimeMode !== 'now' ||
-              activeQuickFilters.length > 0) && (
-              <button
-                type="button"
-                onClick={() => {
-                  clearSearch();
-                  setActiveOffsetPill(0);
-                  setShowCustomTimePicker(false);
-                  if (departureTimeMode !== 'now') {
-                    setDepartureSchedule('now', null);
-                  }
-                  activeQuickFilters.forEach((f) => toggleQuickFilter(f));
-                }}
-                className="shrink-0 px-2 py-1 text-xs font-semibold text-zinc-700 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white underline underline-offset-2"
-              >
-                Reset
-              </button>
-            )}
           </div>
-        </div>
+        )}
 
-        {/* Custom Schedule Time Popover Row */}
+        {/* Expandable Departure Time & Custom Schedule Drawer */}
         {showCustomTimePicker && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-300 bg-zinc-100/80 dark:border-zinc-800 dark:bg-zinc-900 p-2.5 text-xs">
-            <div className="inline-flex rounded-lg border border-zinc-300 bg-white dark:border-zinc-700 dark:bg-zinc-950 p-0.5">
-              <button
-                type="button"
-                onClick={() =>
-                  setDepartureSchedule(
-                    'depart_at',
-                    customDepartureIso || new Date().toISOString()
-                  )
-                }
-                className={cn(
-                  'rounded-md px-2.5 py-1 font-medium transition-colors',
-                  departureTimeMode !== 'arrive_by'
-                    ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                    : 'text-zinc-700 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
-                )}
-              >
-                Depart at
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setDepartureSchedule(
-                    'arrive_by',
-                    customDepartureIso ||
-                      new Date(Date.now() + 45 * 60_000).toISOString()
-                  )
-                }
-                className={cn(
-                  'rounded-md px-2.5 py-1 font-medium transition-colors',
-                  departureTimeMode === 'arrive_by'
-                    ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                    : 'text-zinc-700 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
-                )}
-              >
-                Arrive by
-              </button>
+          <div className="space-y-2.5 rounded-xl border border-zinc-300 bg-zinc-100/80 dark:border-zinc-800 dark:bg-zinc-900 p-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { label: 'Leave now', mins: 0 },
+                  { label: '+15m', mins: 15 },
+                  { label: '+30m', mins: 30 },
+                  { label: '+1h', mins: 60 },
+                ] as const
+              ).map((preset) => {
+                const isSelected =
+                  (preset.mins === 0 && departureTimeMode === 'now') ||
+                  (preset.mins > 0 &&
+                    departureTimeMode !== 'now' &&
+                    activeOffsetPill === preset.mins);
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setActiveOffsetPill(preset.mins);
+                      applyQuickTimeOffset(preset.mins);
+                    }}
+                    className={cn(
+                      'shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors tabular-nums',
+                      isSelected
+                        ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                        : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300'
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+              <div className="inline-flex rounded-lg border border-zinc-300 bg-white dark:border-zinc-700 dark:bg-zinc-950 p-0.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDepartureSchedule(
+                      'depart_at',
+                      customDepartureIso || new Date().toISOString()
+                    )
+                  }
+                  className={cn(
+                    'rounded-md px-2.5 py-1 font-medium transition-colors',
+                    departureTimeMode !== 'arrive_by'
+                      ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                      : 'text-zinc-700 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
+                  )}
+                >
+                  Depart at
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDepartureSchedule(
+                      'arrive_by',
+                      customDepartureIso ||
+                        new Date(Date.now() + 45 * 60_000).toISOString()
+                    )
+                  }
+                  className={cn(
+                    'rounded-md px-2.5 py-1 font-medium transition-colors',
+                    departureTimeMode === 'arrive_by'
+                      ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                      : 'text-zinc-700 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
+                  )}
+                >
+                  Arrive by
+                </button>
+              </div>
+
               <input
                 type="time"
                 aria-label="Select transit time"
@@ -762,17 +787,6 @@ export const SmartSearchHero: React.FC = () => {
                 onChange={(e) => handleCustomTimeChange(e.target.value)}
                 className="rounded-lg border border-zinc-300 bg-white dark:border-zinc-700 dark:bg-zinc-950 px-2.5 py-1 text-xs font-medium text-zinc-950 dark:text-zinc-100 tabular-nums focus:border-zinc-900 dark:focus:border-zinc-400 focus:outline-none"
               />
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveOffsetPill(0);
-                  setShowCustomTimePicker(false);
-                  setDepartureSchedule('now', null);
-                }}
-                className="rounded-lg border border-zinc-300 bg-white dark:border-zinc-700 dark:bg-zinc-950 px-2.5 py-1 text-xs font-medium text-zinc-800 dark:text-zinc-300 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:hover:bg-zinc-800 dark:hover:text-white"
-              >
-                Now
-              </button>
             </div>
           </div>
         )}

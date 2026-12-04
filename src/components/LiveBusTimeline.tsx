@@ -118,6 +118,14 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
     onClose?.();
   }, [closeLiveTracking, onClose]);
 
+  const selectedStopObj = useMemo(
+    () =>
+      selectedTimelineStopId && tracking
+        ? tracking.stops.find((s) => s.id === selectedTimelineStopId) || null
+        : null,
+    [selectedTimelineStopId, tracking]
+  );
+
   if (!route || !activeBus || !tracking) return null;
 
   const saved = isRouteSaved(route.id);
@@ -254,21 +262,58 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
         </div>
       </div>
 
-      {/* Contextual On-Demand Interactive Map (isolated z-0 stacking context so Leaflet never bleeds over sticky header) */}
+      {/* Mobile/Tablet On-Demand Interactive Map (stacked below sticky header; desktop lg: uses side-by-side split below) */}
       {liveMapRequested && (
-        <div className="relative isolate z-0 border-b border-border bg-zinc-100 dark:bg-zinc-900">
+        <div className="lg:hidden relative isolate z-0 border-b border-border bg-zinc-100 dark:bg-zinc-900">
           <div className="mx-auto max-w-3xl">
-            <div className="h-[260px] sm:h-[340px] w-full overflow-hidden sm:border-x sm:border-border">
+            <div className="h-[260px] sm:h-[320px] w-full overflow-hidden sm:border-x sm:border-border">
               <Suspense fallback={<MapCanvasSkeleton />}>
                 <LazyUnifiedTransitMap />
               </Suspense>
             </div>
+            {selectedStopObj && (
+              <div className="flex items-center justify-between gap-2 border-t border-border bg-card px-3.5 py-2 text-xs">
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-zinc-950 dark:text-white truncate">
+                    #{selectedStopObj.sequence} · {selectedStopObj.name}
+                  </p>
+                  <p className="text-[11px] text-zinc-600 dark:text-zinc-400 tabular-nums">
+                    {selectedStopObj.status === 'passed'
+                      ? `Departed (${selectedStopObj.scheduledArrival})`
+                      : selectedStopObj.etaMinutes !== null && selectedStopObj.etaMinutes <= 1
+                      ? `Arriving now (${selectedStopObj.estimatedArrival})`
+                      : `In ${selectedStopObj.etaMinutes ?? 2} min (${selectedStopObj.estimatedArrival})`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = stopRowRefs.current[selectedStopObj.id];
+                    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }}
+                  className="shrink-0 rounded-lg bg-zinc-900 dark:bg-emerald-500 px-2.5 py-1.5 text-[11px] font-semibold text-white dark:text-zinc-950"
+                >
+                  Jump to stop ↓
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Body Container */}
-      <div className="mx-auto w-full max-w-3xl px-3.5 sm:px-4 py-3.5 sm:py-4 space-y-3.5 sm:space-y-4 pb-24">
+      {/* Body Container (2-column split on lg: when Show Map is active) */}
+      <div
+        className={cn(
+          'mx-auto w-full px-3.5 sm:px-4 py-3.5 sm:py-4 pb-24',
+          liveMapRequested ? 'max-w-3xl lg:max-w-6xl' : 'max-w-3xl'
+        )}
+      >
+        <div
+          className={cn(
+            liveMapRequested && 'lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start'
+          )}
+        >
+          <div className={cn('space-y-3.5 sm:space-y-4', liveMapRequested && 'lg:col-span-7')}>
         {/* Route Meta, Telemetry & Current/Next Station Card */}
         <div className="rounded-xl border border-zinc-300 bg-card dark:border-border p-3 space-y-2.5 shadow-subtle">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -502,6 +547,19 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
               );
             })}
           </ol>
+        </div>
+          </div>
+
+          {/* Desktop lg: Sticky Side-by-Side Map Column */}
+          {liveMapRequested && (
+            <div className="hidden lg:block lg:col-span-5 lg:sticky lg:top-[84px]">
+              <div className="relative isolate z-0 h-[calc(100vh-120px)] min-h-[460px] w-full overflow-hidden rounded-xl border border-border bg-zinc-100 dark:bg-zinc-900 shadow-subtle">
+                <Suspense fallback={<MapCanvasSkeleton />}>
+                  <LazyUnifiedTransitMap />
+                </Suspense>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

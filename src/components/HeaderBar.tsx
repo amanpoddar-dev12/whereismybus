@@ -89,6 +89,8 @@ export const HeaderBar: React.FC = () => {
     }
   }
 
+  const activeTicketCount = tickets.filter((t) => t.expiresAt > Date.now()).length;
+
   const desktopNavOptions: Array<{
     id: ActiveTab;
     label: string;
@@ -104,6 +106,11 @@ export const HeaderBar: React.FC = () => {
       id: 'saved',
       label: 'Saved',
       count: savedCount > 0 ? savedCount : undefined,
+    },
+    {
+      id: 'tickets',
+      label: 'Passes',
+      count: activeTicketCount > 0 ? activeTicketCount : undefined,
     },
   ];
 
@@ -127,8 +134,11 @@ export const HeaderBar: React.FC = () => {
               <BrandVectorLogo />
             </button>
 
-            <span className="hidden min-[385px]:inline-flex items-center gap-1.5 rounded-full border border-zinc-300 bg-zinc-100 px-2.5 py-1 text-[11px] font-medium text-zinc-800 tabular-nums truncate dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
-              <StatusDot tone="live" pulse />
+            <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-zinc-300 bg-zinc-100 px-2.5 py-1 text-[11px] font-medium text-zinc-800 tabular-nums truncate dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+              <StatusDot
+                tone={liveFleetVehicles.length > 0 ? 'live' : 'neutral'}
+                pulse={liveFleetVehicles.length > 0}
+              />
               <span className="truncate">
                 {liveFleetVehicles.length > 0
                   ? `${liveFleetVehicles.length} live`
@@ -206,7 +216,7 @@ export const HeaderBar: React.FC = () => {
                 aria-label="Select City or Live GPS"
                 value={cityPresetId}
                 onChange={(e) => selectCityPreset(e.target.value as CityPresetId)}
-                className="h-10 appearance-none rounded-xl border border-zinc-300 bg-zinc-100 pl-7 pr-6 text-xs font-medium text-zinc-900 transition-colors hover:border-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none max-w-[110px] sm:max-w-[175px] truncate cursor-pointer dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-700 dark:focus:border-zinc-500 dark:focus:bg-zinc-900"
+                className="h-10 appearance-none rounded-xl border border-zinc-300 bg-zinc-100 pl-7 pr-6 text-xs font-medium text-zinc-900 transition-colors hover:border-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none max-w-[145px] sm:max-w-[185px] truncate cursor-pointer dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-700 dark:focus:border-zinc-500 dark:focus:bg-zinc-900"
               >
                 {(Object.keys(CITY_PRESETS) as CityPresetId[]).map((id) => (
                   <option

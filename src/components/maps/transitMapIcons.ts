@@ -96,8 +96,23 @@ export function createDirectionalLiveBusIcon(
 }
 
 export function createTrackStopIcon(
-  status: 'passed' | 'current' | 'upcoming'
+  status: 'passed' | 'current' | 'upcoming',
+  isSelected = false
 ): L.DivIcon {
+  if (isSelected) {
+    return L.divIcon({
+      className: 'wimb-stop-pin wimb-stop-pin-selected',
+      html: `
+        <div style="position:relative;display:flex;align-items:center;justify-content:center;width:28px;height:28px;">
+          <span style="position:absolute;width:26px;height:26px;border-radius:9999px;background:rgba(37,99,235,0.28);border:2px solid #2563EB;"></span>
+          <div style="position:relative;width:14px;height:14px;border-radius:9999px;background:#2563EB;border:2.5px solid #ffffff;box-shadow:0 2px 8px rgba(37,99,235,0.5);"></div>
+        </div>
+      `,
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+    });
+  }
+
   if (status === 'current') {
     return L.divIcon({
       className: 'wimb-stop-pin',

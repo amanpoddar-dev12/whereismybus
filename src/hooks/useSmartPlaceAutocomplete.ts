@@ -17,9 +17,13 @@ import { estimateWalkingMinutes, formatMeters } from '../utils/transitHelpers';
 export function useSmartPlaceAutocomplete() {
   const {
     city,
+    cityPresetId,
     userGeo,
     detectUserLocation,
     allAreaStops,
+    preparedSearchStops,
+    isLoadingStops,
+    isCityStopsLoading,
     activeStation,
     routes,
     openLiveTracking,
@@ -39,14 +43,25 @@ export function useSmartPlaceAutocomplete() {
     SearchPlaceSuggestion[]
   >([]);
   const [isSearchingPlaces, setIsSearchingPlaces] = useState<boolean>(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState<number>(0);
   const [highlightedIdx, setHighlightedIdx] = useState<number>(-1);
 
   const searchCardRef = useRef<HTMLDivElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const remoteReqSeqRef = useRef<number>(0);
 
   const activeQuery = focusedField === 'origin' ? originQuery : destinationQuery;
   const refLat = userGeo.lat ?? activeStation?.lat ?? city.center[0];
   const refLon = userGeo.lon ?? activeStation?.lon ?? city.center[1];
+
+  useEffect(() => {
+    remoteReqSeqRef.current += 1;
+    setRemoteSuggestions([]);
+    setSearchError(null);
+    setIsSearchingPlaces(false);
+    setHighlightedIdx(-1);
+  }, [cityPresetId]);
 
   useEffect(() => {
     const handleOutside = (ev: MouseEvent) => {
@@ -67,9 +82,36 @@ export function useSmartPlaceAutocomplete() {
     }
   }, [highlightedIdx]);
 
+  const localOnlySuggestions: UnifiedSearchSuggestion[] = useMemo(() => {
+    if (!focusedField) return [];
+    const q = activeQuery.trim();
+    if (q.length < 1) return [];
+    return buildHybridSearchSuggestions({
+      query: q,
+      localStops: allAreaStops,
+      preparedStops: preparedSearchStops,
+      routes,
+      remoteResults: [],
+      refLat,
+      refLon,
+      includeRoutes: focusedField === 'dest',
+      maxResults: 10,
+    });
+  }, [
+    activeQuery,
+    allAreaStops,
+    focusedField,
+    preparedSearchStops,
+    refLat,
+    refLon,
+    routes,
+  ]);
+
   useEffect(() => {
     if (!focusedField) {
       setRemoteSuggestions([]);
+      setSearchError(null);
+      setIsSearchingPlaces(false);
       setHighlightedIdx(-1);
       return;
     }
@@ -77,14 +119,27 @@ export function useSmartPlaceAutocomplete() {
     const q = activeQuery.trim();
     if (q.length < 2) {
       setRemoteSuggestions([]);
+      setSearchError(null);
       setIsSearchingPlaces(false);
       setHighlightedIdx(-1);
       return;
     }
 
+    // If local city-wide/area stops already yield >= 3 strong matches, skip remote API calls on keystrokes!
+    const strongLocalCount = localOnlySuggestions.filter((s) => s.score >= 80).length;
+    if (strongLocalCount >= 3 && retryToken === 0) {
+      setRemoteSuggestions([]);
+      setSearchError(null);
+      setIsSearchingPlaces(false);
+      return;
+    }
+
+    const seq = ++remoteReqSeqRef.current;
+    const cityAtStart = cityPresetId;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       setIsSearchingPlaces(true);
+      setSearchError(null);
       try {
         const res = await searchRealTransitPlaces(
           q,
@@ -92,13 +147,30 @@ export function useSmartPlaceAutocomplete() {
           refLon,
           controller.signal
         );
-        if (!controller.signal.aborted) {
+        if (
+          !controller.signal.aborted &&
+          remoteReqSeqRef.current === seq &&
+          cityAtStart === cityPresetId
+        ) {
           setRemoteSuggestions(res);
         }
       } catch {
-        if (!controller.signal.aborted) setRemoteSuggestions([]);
+        if (
+          !controller.signal.aborted &&
+          remoteReqSeqRef.current === seq &&
+          cityAtStart === cityPresetId
+        ) {
+          setRemoteSuggestions([]);
+          setSearchError("Couldn't fetch more places");
+        }
       } finally {
-        if (!controller.signal.aborted) setIsSearchingPlaces(false);
+        if (
+          !controller.signal.aborted &&
+          remoteReqSeqRef.current === seq &&
+          cityAtStart === cityPresetId
+        ) {
+          setIsSearchingPlaces(false);
+        }
       }
     }, 180);
 
@@ -106,16 +178,32 @@ export function useSmartPlaceAutocomplete() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [activeQuery, focusedField, refLat, refLon]);
+  }, [
+    activeQuery,
+    cityPresetId,
+    focusedField,
+    localOnlySuggestions,
+    refLat,
+    refLon,
+    retryToken,
+  ]);
+
+  const retryPlaceSearch = useCallback(() => {
+    setRetryToken((t) => t + 1);
+  }, []);
 
   const unifiedSuggestions: UnifiedSearchSuggestion[] = useMemo(() => {
     if (!focusedField) return [];
     const q = activeQuery.trim();
 
     if (q.length >= 1) {
+      if (remoteSuggestions.length === 0) {
+        return localOnlySuggestions;
+      }
       return buildHybridSearchSuggestions({
         query: q,
         localStops: allAreaStops,
+        preparedStops: preparedSearchStops,
         routes,
         remoteResults: remoteSuggestions,
         refLat,
@@ -306,6 +394,9 @@ export function useSmartPlaceAutocomplete() {
     focusedField,
     setFocusedField,
     isSearchingPlaces,
+    isStopsLoading: isLoadingStops || isCityStopsLoading,
+    searchError,
+    retryPlaceSearch,
     highlightedIdx,
     setHighlightedIdx,
     searchCardRef,

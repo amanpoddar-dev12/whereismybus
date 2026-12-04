@@ -72,6 +72,9 @@ export const SmartSearchHero: React.FC = () => {
     focusedField,
     setFocusedField,
     isSearchingPlaces,
+    isStopsLoading,
+    searchError,
+    retryPlaceSearch,
     highlightedIdx,
     setHighlightedIdx,
     searchCardRef,
@@ -165,7 +168,12 @@ export const SmartSearchHero: React.FC = () => {
   ];
 
   const isPopupOpen = Boolean(
-    focusedField && (unifiedSuggestions.length > 0 || isSearchingPlaces)
+    focusedField &&
+      (unifiedSuggestions.length > 0 ||
+        isSearchingPlaces ||
+        isStopsLoading ||
+        Boolean(searchError) ||
+        activeQuery.trim().length >= 2)
   );
   const activeOptionId =
     isPopupOpen && highlightedIdx >= 0
@@ -474,15 +482,41 @@ export const SmartSearchHero: React.FC = () => {
                       <span>Clear recent</span>
                     </button>
                   )}
-                  {isSearchingPlaces && (
+                  {(isSearchingPlaces || isStopsLoading) && (
                     <span className="inline-flex items-center gap-1 text-[11px] text-zinc-600 dark:text-zinc-400">
                       <Loader2 className="h-3 w-3 animate-spin" />
-                      <span>Searching…</span>
+                      <span>{isSearchingPlaces ? 'Searching…' : 'Loading city stops…'}</span>
                     </span>
                   )}
                 </div>
               </div>
 
+              {unifiedSuggestions.length === 0 ? (
+                <div className="px-3.5 py-3 text-xs text-zinc-600 dark:text-zinc-400 flex items-center justify-between gap-2">
+                  {isSearchingPlaces || isStopsLoading ? (
+                    <span className="inline-flex items-center gap-2">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-500" />
+                      <span>Loading stops for {city.name}…</span>
+                    </span>
+                  ) : searchError ? (
+                    <>
+                      <span>{searchError}</span>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          retryPlaceSearch();
+                        }}
+                        className="rounded-md border border-zinc-300 bg-zinc-100 px-2 py-1 text-[11px] font-semibold text-zinc-900 hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                      >
+                        Retry
+                      </button>
+                    </>
+                  ) : (
+                    <span>No stops found for &ldquo;{activeQuery.trim()}&rdquo;</span>
+                  )}
+                </div>
+              ) : (
               <ul
                 id={listboxId}
                 role="listbox"
@@ -559,6 +593,7 @@ export const SmartSearchHero: React.FC = () => {
                   );
                 })}
               </ul>
+              )}
 
               <div className="hidden sm:flex items-center justify-between border-t border-zinc-200 bg-zinc-100/80 dark:border-zinc-800 dark:bg-zinc-950/60 px-3.5 py-1.5 text-[11px] text-zinc-600 dark:text-zinc-500">
                 <span>Search by station name, alias (KBS, CSB, E-City), stop #code, or route</span>

@@ -1,9 +1,11 @@
 import { DBSchema, IDBPDatabase, openDB } from 'idb';
-import { BusRoute, UpiTicketPass } from '../types/transit';
+import { BusRoute, RealTransitStop, RouteStop, UpiTicketPass } from '../types/transit';
 
 const DB_NAME = 'wimb-offline-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const MAX_CACHED_ROUTES = 15;
+const STATIC_STOPS_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const STATIC_ROUTES_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 export interface CachedRouteRecord {
   id: string;
@@ -40,6 +42,27 @@ export interface UserPreferenceRecord {
   value: HomeWorkPresets | string[] | Record<string, unknown>;
 }
 
+export type StaticCachedStop = Omit<RealTransitStop, 'distanceFromUserMeters'>;
+
+export interface CityStopsCacheRecord {
+  cityKey: string;
+  updatedAt: number;
+  expiresAt: number;
+  stops: StaticCachedStop[];
+}
+
+export type StaticCachedRoute = Omit<BusRoute, 'buses' | 'stops'> & {
+  stops: Array<Omit<RouteStop, 'liveArrivalIso' | 'liveDepartureIso'>>;
+};
+
+export interface StaticRoutesCacheRecord {
+  cacheKey: string;
+  cityId: string;
+  updatedAt: number;
+  expiresAt: number;
+  routes: StaticCachedRoute[];
+}
+
 interface WimbOfflineDB extends DBSchema {
   cached_routes: {
     key: string;
@@ -54,6 +77,14 @@ interface WimbOfflineDB extends DBSchema {
   user_preferences: {
     key: string;
     value: UserPreferenceRecord;
+  };
+  city_stops_cache: {
+    key: string;
+    value: CityStopsCacheRecord;
+  };
+  static_routes_cache: {
+    key: string;
+    value: StaticRoutesCacheRecord;
   };
 }
 
@@ -80,6 +111,12 @@ function getDb(): Promise<IDBPDatabase<WimbOfflineDB>> | null {
         }
         if (!db.objectStoreNames.contains('user_preferences')) {
           db.createObjectStore('user_preferences', { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains('city_stops_cache')) {
+          db.createObjectStore('city_stops_cache', { keyPath: 'cityKey' });
+        }
+        if (!db.objectStoreNames.contains('static_routes_cache')) {
+          db.createObjectStore('static_routes_cache', { keyPath: 'cacheKey' });
         }
       },
     });
@@ -237,6 +274,137 @@ export async function getUserPreference<T = UserPreferenceRecord['value']>(
     if (!db) return null;
     const rec = await db.get('user_preferences', key);
     return (rec?.value as T) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persists static city stop metadata with an expiry. Never stores user distance, live bus positions, or ETAs.
+ */
+export async function saveStaticCityStops(
+  cityKey: string,
+  stops: RealTransitStop[],
+  ttlMs = STATIC_STOPS_TTL_MS
+): Promise<void> {
+  try {
+    const db = await getDb();
+    if (!db || stops.length === 0) return;
+    const now = Date.now();
+    const staticStops: StaticCachedStop[] = stops.map((s) => ({
+      stopId: s.stopId,
+      name: s.name,
+      stopCode: s.stopCode,
+      description: s.description,
+      lat: s.lat,
+      lon: s.lon,
+      modes: s.modes,
+      agencyPrefix: s.agencyPrefix,
+      source: s.source,
+      isHub: s.isHub,
+    }));
+    await db.put('city_stops_cache', {
+      cityKey,
+      updatedAt: now,
+      expiresAt: now + ttlMs,
+      stops: staticStops,
+    });
+  } catch {
+    // Ignore IndexedDB errors
+  }
+}
+
+export async function loadStaticCityStops(
+  cityKey: string
+): Promise<{ stops: RealTransitStop[]; updatedAt: number } | null> {
+  try {
+    const db = await getDb();
+    if (!db) return null;
+    const rec = await db.get('city_stops_cache', cityKey);
+    if (!rec) return null;
+    if (Date.now() > rec.expiresAt) {
+      await db.delete('city_stops_cache', cityKey);
+      return null;
+    }
+    return {
+      stops: rec.stops,
+      updatedAt: rec.updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persists static route corridor metadata (stops, polyline, fares) with an expiry.
+ * Explicitly strips live bus positions, speeds, and ETAs so stale live data is never persisted.
+ */
+export async function saveStaticCityRoutes(
+  cacheKey: string,
+  cityId: string,
+  routes: BusRoute[],
+  ttlMs = STATIC_ROUTES_TTL_MS
+): Promise<void> {
+  try {
+    const db = await getDb();
+    if (!db || routes.length === 0) return;
+    const now = Date.now();
+    const staticRoutes: StaticCachedRoute[] = routes.slice(0, 40).map((r) => ({
+      id: r.id,
+      routeNumber: r.routeNumber,
+      operator: r.operator,
+      agencyUrl: r.agencyUrl,
+      serviceType: r.serviceType,
+      isElectric: r.isElectric,
+      isAC: r.isAC,
+      womenFreeEligible: r.womenFreeEligible,
+      womenSchemeName: r.womenSchemeName,
+      name: r.name,
+      headsign: r.headsign,
+      origin: r.origin,
+      destination: r.destination,
+      boardingStopName: r.boardingStopName,
+      boardingStopId: r.boardingStopId,
+      boardingStopLat: r.boardingStopLat,
+      boardingStopLon: r.boardingStopLon,
+      baseFareInr: r.baseFareInr,
+      maxFareInr: r.maxFareInr,
+      dataSourceLabel: r.dataSourceLabel,
+      polyline: r.polyline,
+      fullTripLoaded: r.fullTripLoaded,
+      stops: r.stops.map(({ liveArrivalIso: _la, liveDepartureIso: _ld, ...rest }) => rest),
+    }));
+    await db.put('static_routes_cache', {
+      cacheKey,
+      cityId,
+      updatedAt: now,
+      expiresAt: now + ttlMs,
+      routes: staticRoutes,
+    });
+  } catch {
+    // Ignore IndexedDB errors
+  }
+}
+
+export async function loadStaticCityRoutes(
+  cacheKey: string
+): Promise<{ routes: BusRoute[]; updatedAt: number } | null> {
+  try {
+    const db = await getDb();
+    if (!db) return null;
+    const rec = await db.get('static_routes_cache', cacheKey);
+    if (!rec) return null;
+    if (Date.now() > rec.expiresAt) {
+      await db.delete('static_routes_cache', cacheKey);
+      return null;
+    }
+    return {
+      routes: rec.routes.map((sr) => ({
+        ...sr,
+        buses: [], // Never hydrate live positions or ETAs from static cache
+      })),
+      updatedAt: rec.updatedAt,
+    };
   } catch {
     return null;
   }

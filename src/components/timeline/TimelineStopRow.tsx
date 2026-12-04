@@ -12,6 +12,9 @@ export interface TimelineStopRowProps {
   isFirst: boolean;
   isLast: boolean;
   hasAlarm: boolean;
+  isSelected?: boolean;
+  onSelectStop?: (stopId: string) => void;
+  rowRef?: (el: HTMLLIElement | null) => void;
   onOpenAlarm: (stopId: string) => void;
 }
 
@@ -23,13 +26,20 @@ export const TimelineStopRow: React.FC<TimelineStopRowProps> = ({
   isFirst,
   isLast,
   hasAlarm,
+  isSelected = false,
+  onSelectStop,
+  rowRef,
   onOpenAlarm,
 }) => {
   const isPassed = stop.status === 'passed';
   const isCurrent = stop.status === 'current';
 
   return (
-    <li className="relative flex items-start gap-3 pb-4 last:pb-1">
+    <li
+      ref={rowRef}
+      aria-current={isSelected ? 'location' : undefined}
+      className="relative flex items-start gap-3 pb-4 last:pb-1"
+    >
       {!isLast && (
         <span
           aria-hidden="true"
@@ -73,9 +83,20 @@ export const TimelineStopRow: React.FC<TimelineStopRowProps> = ({
 
       {/* Stop Details Card */}
       <div
+        role="button"
+        tabIndex={0}
+        onClick={() => onSelectStop?.(stop.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelectStop?.(stop.id);
+          }
+        }}
         className={cn(
-          'flex-1 min-w-0 rounded-xl border px-3.5 py-2.5 transition-colors',
-          isCurrent
+          'flex-1 min-w-0 rounded-xl border px-3.5 py-2.5 transition-colors cursor-pointer',
+          isSelected
+            ? 'border-blue-600 ring-2 ring-blue-500/30 bg-blue-50/70 dark:border-blue-400 dark:bg-blue-950/35 shadow-subtle'
+            : isCurrent
             ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 shadow-subtle'
             : isPassed
             ? 'border-zinc-200 bg-zinc-100/70 dark:border-transparent dark:bg-zinc-900/40 opacity-80'
@@ -160,7 +181,10 @@ export const TimelineStopRow: React.FC<TimelineStopRowProps> = ({
             {!isPassed && (
               <button
                 type="button"
-                onClick={() => onOpenAlarm(stop.id)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenAlarm(stop.id);
+                }}
                 aria-label={`Set arrival alarm for ${stop.name}`}
                 title="Set arrival alarm"
                 className={cn(

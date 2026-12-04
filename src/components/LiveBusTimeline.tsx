@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -21,6 +21,7 @@ import {
   calculateRouteFare,
   formatAccurateEta,
   getCrowdBadgeMeta,
+  getDataSourceBadgeMeta,
 } from '../utils/transitHelpers';
 import { MapCanvasSkeleton } from './maps/MapCanvasSkeleton';
 import { CrowdTelemetryDrawer } from './timeline/CrowdTelemetryDrawer';
@@ -47,6 +48,8 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
     selectedRouteId,
     selectedBusIndex,
     setSelectedBusIndex,
+    selectedTimelineStopId,
+    setSelectedTimelineStopId,
     liveMapRequested,
     setLiveMapRequested,
     closeLiveTracking,
@@ -67,9 +70,20 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
     openTicketModal,
     openSosModal,
     lastUpdatedTimestamp,
+    lastLiveFetchAt,
+    apiError,
   } = useTransit();
 
   const [crowdDrawerOpen, setCrowdDrawerOpen] = useState<boolean>(false);
+  const stopRowRefs = useRef<Record<string, HTMLLIElement | null>>({});
+
+  useEffect(() => {
+    if (!selectedTimelineStopId) return;
+    const el = stopRowRefs.current[selectedTimelineStopId];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [selectedTimelineStopId]);
 
   const route = useMemo(
     () =>
@@ -114,6 +128,14 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
   const { isOffline } = useNetworkStatus();
   const isUserOnBoard = onBoardBusIds.includes(activeBus.id);
   const userVotedLevel = votedBusCrowd[activeBus.id];
+  const sourceMeta = getDataSourceBadgeMeta({
+    route,
+    bus: activeBus,
+    isOffline,
+    lastLiveFetchAt,
+    apiError,
+    nowMs: lastUpdatedTimestamp.getTime(),
+  });
 
   return (
     <div className="flex flex-col bg-canvas text-zinc-900 dark:text-zinc-100 tabular-nums w-full max-w-full overflow-x-clip">
@@ -174,7 +196,19 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
                         : 'On Time'}
                     </span>
                   </Badge>
+                  <Badge variant={sourceMeta.variant}>
+                    <StatusDot
+                      tone={sourceMeta.dotTone}
+                      pulse={sourceMeta.kind === 'Live'}
+                    />
+                    <span>{sourceMeta.kind}</span>
+                  </Badge>
                   <Badge variant="subtle">{tracking.busCategory}</Badge>
+                  {sourceMeta.lastUpdatedLabel && (
+                    <span className="text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      {sourceMeta.lastUpdatedLabel}
+                    </span>
+                  )}
                 </div>
 
                 <h2 className="mt-1 text-xs sm:text-sm font-semibold text-zinc-950 dark:text-white leading-snug [overflow-wrap:anywhere] line-clamp-2">
@@ -227,6 +261,11 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
                 <span className="inline-flex items-center gap-1 font-semibold text-zinc-950 dark:text-zinc-100">
                   <Gauge className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                   {tracking.speedKmh} km/h
+                  {sourceMeta.kind !== 'Live' && (
+                    <span className="text-[10px] font-normal text-zinc-500 dark:text-zinc-400">
+                      ({sourceMeta.kind === 'Simulated' ? 'Simulated' : 'Estimated'})
+                    </span>
+                  )}
                 </span>
                 <span className="text-zinc-400 dark:text-zinc-700">·</span>
                 <span className="inline-flex items-center gap-1 text-zinc-700 dark:text-zinc-400">
@@ -443,6 +482,11 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
                   isFirst={idx === 0}
                   isLast={idx === tracking.stops.length - 1}
                   hasAlarm={hasAlarm}
+                  isSelected={selectedTimelineStopId === stop.id}
+                  onSelectStop={(stopId) => setSelectedTimelineStopId(stopId)}
+                  rowRef={(el) => {
+                    stopRowRefs.current[stop.id] = el;
+                  }}
                   onOpenAlarm={(stopId) =>
                     openAlarmModal(route, selectedBusIndex, stopId)
                   }

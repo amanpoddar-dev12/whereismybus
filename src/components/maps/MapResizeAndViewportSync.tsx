@@ -10,6 +10,7 @@ export interface MapResizeAndViewportSyncProps {
   trackedPolyline: [number, number][] | null;
   trackedRouteKey: string | null;
   cameraBoundsPoints?: [number, number][];
+  selectedStopCoords?: [number, number] | null;
   followTrackedBus: boolean;
   pinMode: boolean;
   onMapClickPin: (lat: number, lon: number) => void;
@@ -37,6 +38,7 @@ export const MapResizeAndViewportSync: React.FC<
   trackedPolyline,
   trackedRouteKey,
   cameraBoundsPoints,
+  selectedStopCoords,
   followTrackedBus,
   pinMode,
   onMapClickPin,
@@ -79,6 +81,17 @@ export const MapResizeAndViewportSync: React.FC<
       }, 450);
     }
   }, [cameraBoundsPoints, map, trackedPolyline, trackedRouteKey]);
+
+  useEffect(() => {
+    if (!selectedStopCoords) return;
+    isProgrammaticMoveRef.current = true;
+    map.panTo(selectedStopCoords, { animate: true, duration: 0.45 });
+    const t = setTimeout(() => {
+      isProgrammaticMoveRef.current = false;
+    }, 500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, selectedStopCoords?.[0], selectedStopCoords?.[1]]);
 
   useEffect(() => {
     if (!trackedRouteKey || !trackedBusPos || !followTrackedBus) return;

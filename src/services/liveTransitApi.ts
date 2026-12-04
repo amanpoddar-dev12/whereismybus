@@ -16,6 +16,7 @@ import {
   estimateTransitLegFareInr,
   normalizeOperatorName,
 } from './transitClassification';
+import { swrFetch } from './transitCache';
 export { classifyIndianBusService, normalizeOperatorName };
 import {
   computeLiveProgressFromSchedule,
@@ -107,6 +108,73 @@ interface PhotonFeatureRaw {
   };
 }
 
+function parseGtfsStopsRaw(
+  rawList: TransitousStopRaw[],
+  refLat: number,
+  refLon: number
+): { stops: RealTransitStop[]; seenKeys: Set<string> } {
+  const stops: RealTransitStop[] = [];
+  const seenKeys = new Set<string>();
+  for (const s of rawList) {
+    if (!s.name || typeof s.lat !== 'number' || typeof s.lon !== 'number') continue;
+    const cleanName = s.name.replace(/,\s*-\s*$/, '').trim();
+    const agencyPrefix = normalizeOperatorName(undefined, s.stopId);
+    const dist = haversineMeters(refLat, refLon, s.lat, s.lon);
+    stops.push({
+      stopId: s.stopId,
+      name: cleanName,
+      stopCode: s.stopCode,
+      description: s.description,
+      lat: s.lat,
+      lon: s.lon,
+      modes: s.modes && s.modes.length > 0 ? s.modes : ['BUS'],
+      agencyPrefix,
+      source: 'GTFS',
+      distanceFromUserMeters: Math.round(dist),
+      isHub: isStationHub(cleanName, agencyPrefix, s.description),
+    });
+    seenKeys.add(`${cleanName.toLowerCase().slice(0, 14)}:${s.lat.toFixed(3)}:${s.lon.toFixed(3)}`);
+  }
+  return { stops, seenKeys };
+}
+
+/**
+ * Background city-wide GTFS stop loader (~24 km radius) for instant local From/To autocomplete.
+ */
+export async function fetchCityWideGtfsStops(
+  cityId: string,
+  centerLat: number,
+  centerLon: number,
+  refLat?: number | null,
+  refLon?: number | null,
+  signal?: AbortSignal
+): Promise<RealTransitStop[]> {
+  const spanDeg = 0.22;
+  const minLat = (centerLat - spanDeg).toFixed(4);
+  const minLon = (centerLon - spanDeg).toFixed(4);
+  const maxLat = (centerLat + spanDeg).toFixed(4);
+  const maxLon = (centerLon + spanDeg).toFixed(4);
+  const gtfsUrl = `${TRANSITOUS_BASE}/map/stops?min=${minLat},${minLon}&max=${maxLat},${maxLon}`;
+
+  const cacheKey = `cityStops:${cityId}:${centerLat.toFixed(2)},${centerLon.toFixed(2)}`;
+  const { data } = await swrFetch<TransitousStopRaw[]>(
+    cacheKey,
+    () => cachedFetchJson<TransitousStopRaw[]>(gtfsUrl, 300_000, signal),
+    { staleTimeMs: 5 * 60_000, maxAgeMs: 60 * 60_000, signal }
+  );
+
+  if (!Array.isArray(data)) return [];
+  const rLat = refLat ?? centerLat;
+  const rLon = refLon ?? centerLon;
+  const { stops } = parseGtfsStopsRaw(data, rLat, rLon);
+  stops.sort(
+    (a, b) =>
+      (a.distanceFromUserMeters ?? 999999) -
+      (b.distanceFromUserMeters ?? 999999)
+  );
+  return stops;
+}
+
 /**
  * 2. Fetches ALL real bus stations & transit stops around a coordinate by combining:
  *    - Official GTFS database (`api.transitous.org/api/v1/map/stops`)
@@ -118,7 +186,8 @@ export async function fetchAllStopsAroundLocation(
   referenceUserLat?: number | null,
   referenceUserLon?: number | null,
   spanDeg = 0.065,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onGtfsReady?: (gtfsStops: RealTransitStop[]) => void
 ): Promise<RealTransitStop[]> {
   const minLat = (centerLat - spanDeg).toFixed(4);
   const minLon = (centerLon - spanDeg).toFixed(4);
@@ -133,39 +202,37 @@ export async function fetchAllStopsAroundLocation(
     5
   )}&lon=${centerLon.toFixed(5)}&radius=8&limit=25&osm_tag=amenity:bus_station`;
 
+  const refLat = referenceUserLat ?? centerLat;
+  const refLon = referenceUserLon ?? centerLon;
+
+  const gtfsPromise = cachedFetchJson<TransitousStopRaw[]>(gtfsUrl, 90_000, signal).then(
+    (raw) => {
+      if (Array.isArray(raw) && onGtfsReady && !signal?.aborted) {
+        const parsed = parseGtfsStopsRaw(raw, refLat, refLon).stops;
+        parsed.sort(
+          (a, b) =>
+            (a.distanceFromUserMeters ?? 999999) -
+            (b.distanceFromUserMeters ?? 999999)
+        );
+        onGtfsReady(parsed);
+      }
+      return raw;
+    }
+  );
+
   const [gtfsRes, osmStopsRes, osmStationsRes] = await Promise.allSettled([
-    cachedFetchJson<TransitousStopRaw[]>(gtfsUrl, 90_000, signal),
+    gtfsPromise,
     cachedFetchJson<{ features: PhotonFeatureRaw[] }>(osmStopsUrl, 90_000, signal),
     cachedFetchJson<{ features: PhotonFeatureRaw[] }>(osmStationsUrl, 90_000, signal),
   ]);
 
-  const refLat = referenceUserLat ?? centerLat;
-  const refLon = referenceUserLon ?? centerLon;
-
-  const stops: RealTransitStop[] = [];
-  const seenKeys = new Set<string>();
+  let stops: RealTransitStop[] = [];
+  let seenKeys = new Set<string>();
 
   if (gtfsRes.status === 'fulfilled' && Array.isArray(gtfsRes.value)) {
-    for (const s of gtfsRes.value) {
-      if (!s.name || typeof s.lat !== 'number' || typeof s.lon !== 'number') continue;
-      const cleanName = s.name.replace(/,\s*-\s*$/, '').trim();
-      const agencyPrefix = normalizeOperatorName(undefined, s.stopId);
-      const dist = haversineMeters(refLat, refLon, s.lat, s.lon);
-      stops.push({
-        stopId: s.stopId,
-        name: cleanName,
-        stopCode: s.stopCode,
-        description: s.description,
-        lat: s.lat,
-        lon: s.lon,
-        modes: s.modes && s.modes.length > 0 ? s.modes : ['BUS'],
-        agencyPrefix,
-        source: 'GTFS',
-        distanceFromUserMeters: Math.round(dist),
-        isHub: isStationHub(cleanName, agencyPrefix, s.description),
-      });
-      seenKeys.add(`${cleanName.toLowerCase().slice(0, 14)}:${s.lat.toFixed(3)}:${s.lon.toFixed(3)}`);
-    }
+    const parsed = parseGtfsStopsRaw(gtfsRes.value, refLat, refLon);
+    stops = parsed.stops;
+    seenKeys = parsed.seenKeys;
   }
 
   // Merge OSM bus stations & stops (crucial for areas or streets without GTFS stops)
@@ -534,15 +601,16 @@ export async function fetchLiveRoutesForStops(
       }
     };
 
-    await fetchForTimeWindow();
-
-    // Also sample upcoming schedule windows (Morning peak during late night, or +3h ahead during day)
-    // so routes operating in other time slots & later departures per route are recommended too!
     if (!targetDepartureIso) {
       const secondaryWindowMs = isIstLateNightWindow(refMs)
         ? getNextIstMorningEpochMs(refMs, 7, 30)
         : refMs + 3 * 3600_000;
-      await fetchForTimeWindow(new Date(secondaryWindowMs).toISOString());
+      await Promise.all([
+        fetchForTimeWindow(),
+        fetchForTimeWindow(new Date(secondaryWindowMs).toISOString()),
+      ]);
+    } else {
+      await fetchForTimeWindow();
     }
   }
 
@@ -948,111 +1016,124 @@ export async function searchRealTransitPlaces(
   const q = query.trim();
   if (q.length < 2) return [];
 
-  const transitousUrl = `${TRANSITOUS_BASE}/geocode?text=${encodeURIComponent(
-    q
-  )}&place=${biasLat.toFixed(4)},${biasLon.toFixed(4)}`;
-  const photonUrl = `${PHOTON_BASE}/api/?q=${encodeURIComponent(
-    q
-  )}&lat=${biasLat.toFixed(4)}&lon=${biasLon.toFixed(4)}&limit=14`;
+  const cacheKey = `places:${biasLat.toFixed(2)},${biasLon.toFixed(2)}:${q.toLowerCase()}`;
+  const { data } = await swrFetch<SearchPlaceSuggestion[]>(
+    cacheKey,
+    async () => {
+      const transitousUrl = `${TRANSITOUS_BASE}/geocode?text=${encodeURIComponent(
+        q
+      )}&place=${biasLat.toFixed(4)},${biasLon.toFixed(4)}`;
+      const photonUrl = `${PHOTON_BASE}/api/?q=${encodeURIComponent(
+        q
+      )}&lat=${biasLat.toFixed(4)}&lon=${biasLon.toFixed(4)}&limit=14`;
 
-  const [trRes, phRes] = await Promise.allSettled([
-    cachedFetchJson<
-      Array<{
-        type: string;
-        name: string;
-        id: string;
-        lat: number;
-        lon: number;
-        areas?: Array<{ name: string }>;
-      }>
-    >(transitousUrl, 60_000, signal),
-    cachedFetchJson<{
-      features: Array<{
-        geometry: { coordinates: [number, number] };
-        properties: {
-          osm_id: number;
-          name?: string;
-          street?: string;
-          city?: string;
-          state?: string;
-          district?: string;
-          osm_value?: string;
-        };
-      }>;
-    }>(photonUrl, 60_000, signal),
-  ]);
+      const [trRes, phRes] = await Promise.allSettled([
+        cachedFetchJson<
+          Array<{
+            type: string;
+            name: string;
+            id: string;
+            lat: number;
+            lon: number;
+            areas?: Array<{ name: string }>;
+          }>
+        >(transitousUrl, 60_000, signal),
+        cachedFetchJson<{
+          features: Array<{
+            geometry: { coordinates: [number, number] };
+            properties: {
+              osm_id: number;
+              name?: string;
+              street?: string;
+              city?: string;
+              state?: string;
+              district?: string;
+              osm_value?: string;
+            };
+          }>;
+        }>(photonUrl, 60_000, signal),
+      ]);
 
-  const results: SearchPlaceSuggestion[] = [];
-  const seen = new Set<string>();
+      const results: SearchPlaceSuggestion[] = [];
+      const seen = new Set<string>();
 
-  if (trRes.status === 'fulfilled' && Array.isArray(trRes.value)) {
-    for (const item of trRes.value.slice(0, 12)) {
-      const cleanName = item.name.replace(/,\s*-\s*$/, '').trim();
-      const key = `${cleanName.toLowerCase()}:${item.lat.toFixed(3)}:${item.lon.toFixed(3)}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      if (trRes.status === 'fulfilled' && Array.isArray(trRes.value)) {
+        for (const item of trRes.value.slice(0, 12)) {
+          const cleanName = item.name.replace(/,\s*-\s*$/, '').trim();
+          const key = `${cleanName.toLowerCase()}:${item.lat.toFixed(3)}:${item.lon.toFixed(3)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
 
-      const areaLabel = (item.areas || [])
-        .map((a) => a.name)
-        .filter((n) => n !== 'India')
-        .slice(-2)
-        .join(', ');
-      const op = item.type === 'STOP' ? normalizeOperatorName(undefined, item.id) : '';
-      results.push({
-        id: item.id,
-        name: cleanName,
-        subtitle: `${
-          item.type === 'STOP'
-            ? `${op && op !== 'City Bus' ? `${op} ` : ''}GTFS Stop`
-            : 'Place'
-        }${areaLabel ? ` • ${areaLabel}` : ''}`,
-        lat: item.lat,
-        lon: item.lon,
-        isTransitStop: item.type === 'STOP',
-        stopId: item.type === 'STOP' ? item.id : undefined,
-      });
-    }
-  }
+          const areaLabel = (item.areas || [])
+            .map((a) => a.name)
+            .filter((n) => n !== 'India')
+            .slice(-2)
+            .join(', ');
+          const op = item.type === 'STOP' ? normalizeOperatorName(undefined, item.id) : '';
+          results.push({
+            id: item.id,
+            name: cleanName,
+            subtitle: `${
+              item.type === 'STOP'
+                ? `${op && op !== 'City Bus' ? `${op} ` : ''}GTFS Stop`
+                : 'Place'
+            }${areaLabel ? ` • ${areaLabel}` : ''}`,
+            lat: item.lat,
+            lon: item.lon,
+            isTransitStop: item.type === 'STOP',
+            stopId: item.type === 'STOP' ? item.id : undefined,
+          });
+        }
+      }
 
-  if (phRes.status === 'fulfilled' && Array.isArray(phRes.value?.features)) {
-    for (const f of phRes.value.features) {
-      const name = f.properties.name?.trim();
-      if (!name) continue;
-      const [lon, lat] = f.geometry.coordinates;
-      const key = `${name.toLowerCase()}:${lat.toFixed(3)}:${lon.toFixed(3)}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      if (phRes.status === 'fulfilled' && Array.isArray(phRes.value?.features)) {
+        for (const f of phRes.value.features) {
+          const name = f.properties.name?.trim();
+          if (!name) continue;
+          const [lon, lat] = f.geometry.coordinates;
+          const key = `${name.toLowerCase()}:${lat.toFixed(3)}:${lon.toFixed(3)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
 
-      const loc = [
-        f.properties.street,
-        f.properties.district,
-        f.properties.city,
-        f.properties.state,
-      ]
-        .filter(Boolean)
-        .slice(0, 2)
-        .join(', ');
-      const isStop =
-        f.properties.osm_value === 'bus_stop' ||
-        f.properties.osm_value === 'bus_station';
-      results.push({
-        id: `osm-${f.properties.osm_id}`,
-        name,
-        subtitle: `${
-          f.properties.osm_value === 'bus_station'
-            ? 'Bus Terminal'
-            : isStop
-            ? 'Bus Stop'
-            : 'Landmark'
-        }${loc ? ` • ${loc}` : ''}`,
-        lat,
-        lon,
-        isTransitStop: isStop,
-      });
-    }
-  }
+          const loc = [
+            f.properties.street,
+            f.properties.district,
+            f.properties.city,
+            f.properties.state,
+          ]
+            .filter(Boolean)
+            .slice(0, 2)
+            .join(', ');
+          const isStop =
+            f.properties.osm_value === 'bus_stop' ||
+            f.properties.osm_value === 'bus_station';
+          results.push({
+            id: `osm-${f.properties.osm_id}`,
+            name,
+            subtitle: `${
+              f.properties.osm_value === 'bus_station'
+                ? 'Bus Terminal'
+                : isStop
+                ? 'Bus Stop'
+                : 'Landmark'
+            }${loc ? ` • ${loc}` : ''}`,
+            lat,
+            lon,
+            isTransitStop: isStop,
+          });
+        }
+      }
 
-  return results.slice(0, 16);
+      if (trRes.status === 'rejected' && phRes.status === 'rejected') {
+        throw trRes.reason || new Error('Place search failed');
+      }
+
+      return results.slice(0, 16);
+    },
+    { staleTimeMs: 120_000, maxAgeMs: 600_000, signal }
+  );
+
+  return data;
 }
 
 export interface RawPlanItinerary {
@@ -1291,12 +1372,14 @@ export async function planRealTransitJourney(
   toLat: number,
   toLon: number,
   options?: {
+    cityId?: string;
     targetTimeIso?: string;
     arriveBy?: boolean;
     fromLabel?: string;
     toLabel?: string;
     nearbyStops?: RealTransitStop[];
     signal?: AbortSignal;
+    onPartialResults?: (journeys: PlannedJourney[]) => void;
   }
 ): Promise<PlannedJourney[]> {
   const signal = options?.signal;
@@ -1315,15 +1398,27 @@ export async function planRealTransitJourney(
     fLon: number,
     tLat: number,
     tLon: number,
-    customTimeParam: string
+    customTimeParam: string,
+    cacheBucketMs = refMs
   ): Promise<RawPlanItinerary[]> => {
+    const timeBucket = Math.floor(cacheBucketMs / 60_000);
+    const planKey = `plan:${options?.cityId || 'area'}:${fLat.toFixed(
+      4
+    )},${fLon.toFixed(4)}:${tLat.toFixed(4)},${tLon.toFixed(
+      4
+    )}:${timeBucket}:${options?.arriveBy ? 'arr' : 'dep'}`;
     const url = `${TRANSITOUS_BASE}/plan?fromPlace=${fLat.toFixed(
       5
     )},${fLon.toFixed(5)}&toPlace=${tLat.toFixed(5)},${tLon.toFixed(5)}${customTimeParam}`;
-    const data = await cachedFetchJson<{ itineraries?: RawPlanItinerary[] }>(
-      url,
-      55_000,
-      signal
+    const { data } = await swrFetch<{ itineraries?: RawPlanItinerary[] }>(
+      planKey,
+      () =>
+        cachedFetchJson<{ itineraries?: RawPlanItinerary[] }>(
+          url,
+          55_000,
+          signal
+        ),
+      { staleTimeMs: 45_000, maxAgeMs: 180_000, signal }
     );
     // Keep itineraries that actually use at least 1 transit leg (unless distance < 900m)
     const straightDist = haversineMeters(fLat, fLon, tLat, tLon);
@@ -1369,6 +1464,9 @@ export async function planRealTransitJourney(
       }
     );
     collectedJourneys.push(...validTier1);
+    if (collectedJourneys.length > 0 && !signal?.aborted) {
+      options?.onPartialResults?.([...collectedJourneys]);
+    }
   }
 
   // Tier 2: Snap to closest GTFS stops near Origin & Destination if Tier 1 had no immediate routes
@@ -1422,6 +1520,9 @@ export async function planRealTransitJourney(
         effectiveToLat = sToLat;
         effectiveToLon = sToLon;
         collectedJourneys.push(...validTier2);
+        if (!signal?.aborted) {
+          options?.onPartialResults?.([...collectedJourneys]);
+        }
       }
     }
   }
@@ -1441,7 +1542,8 @@ export async function planRealTransitJourney(
           effectiveFromLon,
           effectiveToLat,
           effectiveToLon,
-          winQuery
+          winQuery,
+          win.targetEpochMs
         ).catch(() => []);
 
         // If exact coords had 0 itineraries in this peak window and snapped GTFS coords exist, try snapped coords
@@ -1459,7 +1561,8 @@ export async function planRealTransitJourney(
             sFromLon,
             sToLat,
             sToLon,
-            winQuery
+            winQuery,
+            win.targetEpochMs
           ).catch(() => []);
         }
 

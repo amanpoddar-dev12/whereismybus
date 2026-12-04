@@ -600,3 +600,111 @@ export function buildLiveBusTrackingModel(
   };
 }
 
+export type DataSourceKind = 'Live' | 'Estimated' | 'Simulated' | 'Stale' | 'Unavailable';
+
+export interface DataSourceBadgeMeta {
+  kind: DataSourceKind;
+  variant: 'live' | 'warning' | 'subtle' | 'danger';
+  dotTone: 'live' | 'warning' | 'neutral' | 'danger';
+  lastUpdatedLabel: string | null;
+  isStaleOrUnavailable: boolean;
+}
+
+/**
+ * Classifies transit telemetry into verified Live, schedule-based Estimated,
+ * Simulated (featured/synthetic corridor), Stale, or Unavailable, plus formatted last-updated time.
+ */
+export function getDataSourceBadgeMeta(params: {
+  route: BusRoute;
+  bus?: UpcomingBusInstance | null;
+  isOffline?: boolean;
+  lastLiveFetchAt?: number | null;
+  apiError?: string | null;
+  nowMs?: number;
+}): DataSourceBadgeMeta {
+  const {
+    route,
+    bus,
+    isOffline = false,
+    lastLiveFetchAt = null,
+    apiError = null,
+    nowMs = Date.now(),
+  } = params;
+
+  const isSimulated =
+    route.id.startsWith('WIMB::') ||
+    Boolean(bus?.tripId?.startsWith('WIMB::')) ||
+    Boolean(bus?.tripId?.startsWith('OSM::'));
+
+  const ageSec =
+    lastLiveFetchAt !== null
+      ? Math.max(0, Math.round((nowMs - lastLiveFetchAt) / 1000))
+      : null;
+
+  let lastUpdatedLabel: string | null = null;
+  if (lastLiveFetchAt !== null) {
+    if (ageSec !== null && ageSec < 60) {
+      lastUpdatedLabel = `Updated ${ageSec}s ago`;
+    } else {
+      const t = new Date(lastLiveFetchAt).toLocaleTimeString('en-IN', {
+        timeZone: IST_TIMEZONE,
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
+      lastUpdatedLabel = `Updated ${t}`;
+    }
+  }
+
+  if (!bus || route.buses.length === 0) {
+    return {
+      kind: 'Unavailable',
+      variant: 'subtle',
+      dotTone: 'neutral',
+      lastUpdatedLabel,
+      isStaleOrUnavailable: true,
+    };
+  }
+
+  if (isSimulated) {
+    return {
+      kind: 'Simulated',
+      variant: 'warning',
+      dotTone: 'warning',
+      lastUpdatedLabel,
+      isStaleOrUnavailable: false,
+    };
+  }
+
+  const isStale = Boolean(
+    isOffline || apiError || (ageSec !== null && ageSec > 90)
+  );
+  if (isStale) {
+    return {
+      kind: 'Stale',
+      variant: 'warning',
+      dotTone: 'warning',
+      lastUpdatedLabel,
+      isStaleOrUnavailable: true,
+    };
+  }
+
+  if (bus.isRealTimeFeed) {
+    return {
+      kind: 'Live',
+      variant: 'live',
+      dotTone: 'live',
+      lastUpdatedLabel,
+      isStaleOrUnavailable: false,
+    };
+  }
+
+  return {
+    kind: 'Estimated',
+    variant: 'subtle',
+    dotTone: 'neutral',
+    lastUpdatedLabel,
+    isStaleOrUnavailable: false,
+  };
+}
+

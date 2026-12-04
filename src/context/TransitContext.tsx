@@ -35,10 +35,15 @@ import { ToastNotice, useToastQueue } from '../hooks/useToastQueue';
 import {
   cacheViewedRoute,
   getActiveTickets,
+  loadStaticCityRoutes,
+  loadStaticCityStops,
   saveActiveTicket,
+  saveStaticCityRoutes,
+  saveStaticCityStops,
 } from '../services/db';
 import {
   fetchAllStopsAroundLocation,
+  fetchCityWideGtfsStops,
   fetchFullGtfsTripDetails,
   fetchLiveMovingFleetInBounds,
   fetchLiveRoutesForStops,
@@ -46,6 +51,11 @@ import {
   reverseGeocodeLocation,
   SearchPlaceSuggestion,
 } from '../services/liveTransitApi';
+import { swrFetch } from '../services/transitCache';
+import {
+  PreparedStop,
+  prepareSearchableStops,
+} from '../utils/stationSearchEngine';
 import {
   computeLiveProgressFromSchedule,
   getBusTelemetry,
@@ -72,6 +82,8 @@ interface TransitContextValue {
 
   // All Real Bus Stations & Stops in Area
   allAreaStops: RealTransitStop[];
+  preparedSearchStops: PreparedStop[];
+  isCityStopsLoading: boolean;
   nearestStop: RealTransitStop | null;
   activeStation: RealTransitStop | null;
   selectActiveStation: (stop: RealTransitStop) => void;
@@ -146,6 +158,8 @@ interface TransitContextValue {
   // Live Tracking View & Contextual On-Demand Map
   selectedRouteId: string | null;
   selectedBusIndex: number;
+  selectedTimelineStopId: string | null;
+  setSelectedTimelineStopId: (stopId: string | null) => void;
   liveMapRequested: boolean;
   setLiveMapRequested: (open: boolean) => void;
   openLiveTracking: (routeId: string, busIndex?: number, showMap?: boolean) => void;
@@ -157,6 +171,7 @@ interface TransitContextValue {
   lowDataMode: boolean;
   setLowDataMode: (val: boolean) => void;
   lastUpdatedTimestamp: Date;
+  lastLiveFetchAt: number | null;
   isSimPaused: boolean;
   setIsSimPaused: (val: boolean) => void;
 
@@ -249,6 +264,8 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const [allAreaStops, setAllAreaStops] = useState<RealTransitStop[]>([]);
+  const [cityWideStops, setCityWideStops] = useState<RealTransitStop[]>([]);
+  const [isCityStopsLoading, setIsCityStopsLoading] = useState<boolean>(false);
   const [activeStation, setActiveStation] = useState<RealTransitStop | null>(null);
   const [routes, setRoutes] = useState<BusRoute[]>([]);
   const [liveFleetVehicles, setLiveFleetVehicles] = useState<LiveMapVehicle[]>([]);
@@ -292,10 +309,12 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [selectedBusIndex, setSelectedBusIndex] = useState<number>(0);
+  const [selectedTimelineStopId, setSelectedTimelineStopId] = useState<string | null>(null);
   const [liveMapRequested, setLiveMapRequested] = useState<boolean>(false);
 
   const [lowDataMode, setLowDataMode] = useState<boolean>(false);
   const [lastUpdatedTimestamp, setLastUpdatedTimestamp] = useState<Date>(() => new Date());
+  const [lastLiveFetchAt, setLastLiveFetchAt] = useState<number | null>(null);
   const [isSimPaused, setIsSimPaused] = useState<boolean>(false);
 
   // Persisted User Convenience State
@@ -343,7 +362,11 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const { toasts, pushToast } = useToastQueue();
   const abortRef = useRef<AbortController | null>(null);
+  const cityBgAbortRef = useRef<AbortController | null>(null);
+  const cityEpochRef = useRef<number>(0);
   const hydratedIdsRef = useRef<Set<string>>(new Set());
+  const allAreaStopsRef = useRef<RealTransitStop[]>(allAreaStops);
+  allAreaStopsRef.current = allAreaStops;
 
   const recordRecentSearch = useCallback(
     (item: Omit<RecentSearchItem, 'timestamp'>) => {
@@ -424,9 +447,8 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   /**
-   * Core Live Area Loader: Fetches ALL real GTFS + OSM bus stations around [lat, lon],
-   * locks onto the nearest station (or custom anchor), fetches all live departing routes,
-   * and loads the live moving fleet!
+   * Core Live Area Loader: Hydrates cached static stops/routes immediately when available,
+   * loads nearby GTFS/OSM stops + live departures, and loads city-wide stops & fleet in background.
    */
   const loadTransitForCoordinates = useCallback(
     async (
@@ -435,36 +457,149 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
       userRefLat?: number | null,
       userRefLon?: number | null,
       explicitAnchorStop?: RealTransitStop | null,
-      targetIso?: string
+      targetIso?: string,
+      explicitCityId?: CityPresetId
     ) => {
       if (abortRef.current) {
         abortRef.current.abort();
       }
+      if (cityBgAbortRef.current) {
+        cityBgAbortRef.current.abort();
+      }
       const controller = new AbortController();
       abortRef.current = controller;
+      const bgController = new AbortController();
+      cityBgAbortRef.current = bgController;
+
+      const targetCityId = explicitCityId || cityPresetId;
+      const epochAtStart = ++cityEpochRef.current;
+      const areaKey = `${targetCityId}:${lat.toFixed(2)},${lon.toFixed(2)}`;
+      const routeCacheKey = `routes:${areaKey}:${targetIso ? targetIso.slice(0, 16) : 'now'}`;
 
       setIsLoadingStops(true);
       setIsLoadingRoutes(true);
       setApiError(null);
 
-      try {
-        const [stopsList, fleetList] = await Promise.all([
-          fetchAllStopsAroundLocation(
-            lat,
-            lon,
-            userRefLat ?? lat,
-            userRefLon ?? lon,
-            0.065,
-            controller.signal
-          ),
-          fetchLiveMovingFleetInBounds(lat, lon, 0.055, controller.signal).catch(() => []),
-        ]);
+      // 1. Instant static cache hydration on repeat visits (never hydrates live positions/ETAs)
+      let hadCachedStops = false;
+      let hadCachedRoutes = false;
+      const [cachedStopsRec, cachedRoutesRec] = await Promise.all([
+        loadStaticCityStops(areaKey),
+        loadStaticCityRoutes(routeCacheKey),
+      ]);
 
-        if (controller.signal.aborted) return;
+      if (controller.signal.aborted || cityEpochRef.current !== epochAtStart) return;
+
+      if (cachedStopsRec && cachedStopsRec.stops.length > 0) {
+        hadCachedStops = true;
+        const rLat = userRefLat ?? lat;
+        const rLon = userRefLon ?? lon;
+        const withDist = cachedStopsRec.stops
+          .map((s) => ({
+            ...s,
+            distanceFromUserMeters: Math.round(haversineMeters(rLat, rLon, s.lat, s.lon)),
+          }))
+          .sort(
+            (a, b) =>
+              (a.distanceFromUserMeters ?? 999999) -
+              (b.distanceFromUserMeters ?? 999999)
+          );
+        setAllAreaStops(withDist);
+        setIsLoadingStops(false);
+        const cachedAnchor =
+          explicitAnchorStop ||
+          withDist.find((s) => s.source === 'GTFS' && s.modes.includes('BUS')) ||
+          withDist[0] ||
+          null;
+        setActiveStation(cachedAnchor);
+      }
+
+      if (cachedRoutesRec && cachedRoutesRec.routes.length > 0) {
+        hadCachedRoutes = true;
+        setRoutes(cachedRoutesRec.routes);
+      }
+
+      // 2. Background city-wide GTFS stop list loader (non-blocking)
+      setIsCityStopsLoading(true);
+      const cityWideKey = `cityWide:${targetCityId}:${lat.toFixed(2)},${lon.toFixed(2)}`;
+      void loadStaticCityStops(cityWideKey).then((cachedCity) => {
+        if (
+          !bgController.signal.aborted &&
+          cityEpochRef.current === epochAtStart &&
+          cachedCity &&
+          cachedCity.stops.length > 0
+        ) {
+          setCityWideStops(cachedCity.stops);
+        }
+      });
+
+      void fetchCityWideGtfsStops(
+        targetCityId,
+        lat,
+        lon,
+        userRefLat ?? lat,
+        userRefLon ?? lon,
+        bgController.signal
+      )
+        .then((wideStops) => {
+          if (bgController.signal.aborted || cityEpochRef.current !== epochAtStart) return;
+          if (wideStops.length > 0) {
+            setCityWideStops(wideStops);
+            void saveStaticCityStops(cityWideKey, wideStops);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!bgController.signal.aborted && cityEpochRef.current === epochAtStart) {
+            setIsCityStopsLoading(false);
+          }
+        });
+
+      // 3. Background live fleet loader (never blocks stops or planner)
+      void fetchLiveMovingFleetInBounds(lat, lon, 0.055, controller.signal)
+        .then((fleetList) => {
+          if (!controller.signal.aborted && cityEpochRef.current === epochAtStart) {
+            setLiveFleetVehicles(fleetList);
+          }
+        })
+        .catch(() => {});
+
+      try {
+        const { data: stopsList } = await swrFetch<RealTransitStop[]>(
+          `areaStops:${areaKey}`,
+          () =>
+            fetchAllStopsAroundLocation(
+              lat,
+              lon,
+              userRefLat ?? lat,
+              userRefLon ?? lon,
+              0.065,
+              controller.signal,
+              (gtfsEarly) => {
+                if (
+                  !controller.signal.aborted &&
+                  cityEpochRef.current === epochAtStart &&
+                  gtfsEarly.length > 0
+                ) {
+                  setAllAreaStops(gtfsEarly);
+                  setIsLoadingStops(false);
+                }
+              }
+            ),
+          {
+            staleTimeMs: 90_000,
+            maxAgeMs: 600_000,
+            signal: controller.signal,
+          }
+        );
+
+        if (controller.signal.aborted || cityEpochRef.current !== epochAtStart) return;
 
         setAllAreaStops(stopsList);
-        setLiveFleetVehicles(fleetList);
         setIsLoadingStops(false);
+        if (stopsList.length > 0) {
+          void saveStaticCityStops(areaKey, stopsList);
+        }
 
         const chosenStation =
           explicitAnchorStop ||
@@ -480,10 +615,10 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
           targetIso
         );
 
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || cityEpochRef.current !== epochAtStart) return;
         hydratedIdsRef.current.clear();
         const featuredCityRoutes = buildFeaturedBusRoutes().filter(
-          (f) => f.cityId === cityPresetId || haversineMeters(lat, lon, f.stops[0].lat, f.stops[0].lng) < 40_000
+          (f) => f.cityId === targetCityId || haversineMeters(lat, lon, f.stops[0].lat, f.stops[0].lng) < 40_000
         );
         const mergedRoutes = [
           ...liveRoutes,
@@ -496,18 +631,25 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ];
         setRoutes(mergedRoutes);
         setIsLoadingRoutes(false);
-        setLastUpdatedTimestamp(new Date());
+        const now = new Date();
+        setLastUpdatedTimestamp(now);
+        setLastLiveFetchAt(now.getTime());
+        void saveStaticCityRoutes(routeCacheKey, targetCityId, mergedRoutes);
 
         backgroundHydrateTopRoutes(liveRoutes);
       } catch (err) {
-        if (controller.signal.aborted) return;
-        const fallbackFeatured = buildFeaturedBusRoutes().filter(
-          (f) => haversineMeters(lat, lon, f.stops[0].lat, f.stops[0].lng) < 55_000
-        );
-        if (fallbackFeatured.length > 0) {
-          setRoutes(fallbackFeatured);
+        if (controller.signal.aborted || cityEpochRef.current !== epochAtStart) return;
+        if (!hadCachedRoutes) {
+          const fallbackFeatured = buildFeaturedBusRoutes().filter(
+            (f) => haversineMeters(lat, lon, f.stops[0].lat, f.stops[0].lng) < 55_000
+          );
+          if (fallbackFeatured.length > 0) {
+            setRoutes(fallbackFeatured);
+          }
         }
-        setIsLoadingStops(false);
+        if (!hadCachedStops) {
+          setIsLoadingStops(false);
+        }
         setIsLoadingRoutes(false);
         setApiError(
           err instanceof Error
@@ -731,6 +873,11 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setCityPresetId(id);
       setSearchCenter(preset.center);
       setSelectedRouteId(null);
+      setSelectedTimelineStopId(null);
+      setAllAreaStops([]);
+      setCityWideStops([]);
+      setActiveStation(null);
+      setRoutes([]);
       setOriginQuery('');
       setDestinationQuery('');
       setOriginCoords(null);
@@ -743,7 +890,8 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
         userGeo.lat,
         userGeo.lon,
         null,
-        effectiveTargetIso
+        effectiveTargetIso,
+        id
       );
       pushToast({
         title: `Loading Live ${preset.name} (${preset.primaryOperator}) Feed`,
@@ -920,10 +1068,12 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!originCoords || !destinationCoords) {
       setRawPlannedJourneys([]);
       setPreviewJourneyId(null);
+      setIsPlanningJourney(false);
       return;
     }
 
     const controller = new AbortController();
+    const epochAtStart = cityEpochRef.current;
     setIsPlanningJourney(true);
 
     planRealTransitJourney(
@@ -932,26 +1082,33 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
       destinationCoords.lat,
       destinationCoords.lon,
       {
+        cityId: cityPresetId,
         targetTimeIso: effectiveTargetIso,
         arriveBy: departureTimeMode === 'arrive_by',
         fromLabel: originCoords.label,
         toLabel: destinationCoords.label,
-        nearbyStops: allAreaStops,
+        nearbyStops: allAreaStopsRef.current,
         signal: controller.signal,
+        onPartialResults: (partial) => {
+          if (!controller.signal.aborted && cityEpochRef.current === epochAtStart && partial.length > 0) {
+            setRawPlannedJourneys(partial);
+            setIsPlanningJourney(false);
+          }
+        },
       }
     )
       .then((plans) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && cityEpochRef.current === epochAtStart) {
           setRawPlannedJourneys(plans);
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && cityEpochRef.current === epochAtStart) {
           setRawPlannedJourneys([]);
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && cityEpochRef.current === epochAtStart) {
           setIsPlanningJourney(false);
         }
       });
@@ -960,11 +1117,11 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
       controller.abort();
     };
   }, [
+    cityPresetId,
     originCoords,
     destinationCoords,
     effectiveTargetIso,
     departureTimeMode,
-    allAreaStops,
   ]);
 
   // Merge API journeys + verified direct loaded routes, then score & rank via `rankAndRecommendJourneys`!
@@ -1105,6 +1262,18 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const nearestStop = useMemo(() => allAreaStops[0] || null, [allAreaStops]);
+
+  const preparedSearchStops = useMemo(() => {
+    if (cityWideStops.length === 0) {
+      return prepareSearchableStops(allAreaStops);
+    }
+    const merged = new Map<string, RealTransitStop>();
+    for (const s of allAreaStops) merged.set(s.stopId, s);
+    for (const s of cityWideStops) {
+      if (!merged.has(s.stopId)) merged.set(s.stopId, s);
+    }
+    return prepareSearchableStops(Array.from(merged.values()));
+  }, [allAreaStops, cityWideStops]);
 
   const toggleQuickFilter = useCallback(
     (filterId: QuickFilterId) => {
@@ -1533,6 +1702,7 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const closeLiveTracking = useCallback(() => {
     setSelectedRouteId(null);
+    setSelectedTimelineStopId(null);
     setLiveMapRequested(false);
   }, []);
 
@@ -1817,6 +1987,8 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
     detectUserLocation,
     setManualLocationPin,
     allAreaStops,
+    preparedSearchStops,
+    isCityStopsLoading,
     nearestStop,
     activeStation,
     selectActiveStation,
@@ -1868,6 +2040,8 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
     liveFleetVehicles,
     selectedRouteId,
     selectedBusIndex,
+    selectedTimelineStopId,
+    setSelectedTimelineStopId,
     liveMapRequested,
     setLiveMapRequested,
     openLiveTracking,
@@ -1878,6 +2052,7 @@ export const TransitProvider: React.FC<{ children: React.ReactNode }> = ({ child
     lowDataMode,
     setLowDataMode,
     lastUpdatedTimestamp,
+    lastLiveFetchAt,
     isSimPaused,
     setIsSimPaused,
     karmaPoints,

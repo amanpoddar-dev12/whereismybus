@@ -119,6 +119,113 @@ function expandQueryAliases(normQuery: string): string[] {
   return Array.from(expansions);
 }
 
+export interface PreparedStop {
+  stop: RealTransitStop;
+  nameNorm: string;
+  nameWords: string[];
+  codeNorm: string;
+  extraNorm: string;
+  isHub: boolean;
+  isGtfs: boolean;
+}
+
+/**
+ * Pre-normalizes stop names, word tokens, stop codes, and metadata once per city
+ * so keystroke filtering across thousands of stops stays sub-millisecond.
+ */
+export function prepareSearchableStops(stops: RealTransitStop[]): PreparedStop[] {
+  return stops.map((stop) => {
+    const nameNorm = normalizeSearchText(stop.name);
+    const codeNorm = stop.stopCode ? normalizeSearchText(stop.stopCode) : '';
+    const extraNorm = normalizeSearchText(
+      `${stop.agencyPrefix} ${stop.description || ''}`
+    );
+    const isHub =
+      stop.isHub ?? isStationHub(stop.name, stop.agencyPrefix, stop.description);
+    return {
+      stop,
+      nameNorm,
+      nameWords: nameNorm ? nameNorm.split(' ').filter(Boolean) : [],
+      codeNorm,
+      extraNorm,
+      isHub,
+      isGtfs: stop.source === 'GTFS',
+    };
+  });
+}
+
+function scorePreparedMatch(
+  qNorm: string,
+  queryWords: string[],
+  aliases: string[],
+  p: PreparedStop,
+  distanceMeters?: number
+): number {
+  const { nameNorm, nameWords, codeNorm, extraNorm, isGtfs, isHub } = p;
+  let textScore = 0;
+
+  if (nameNorm === qNorm || (codeNorm && codeNorm === qNorm)) {
+    textScore = 105;
+  } else if (codeNorm && codeNorm.startsWith(qNorm)) {
+    textScore = 96;
+  } else if (nameNorm.startsWith(qNorm)) {
+    textScore = 92;
+  } else {
+    const allTokensPrefixMatch =
+      queryWords.length > 0 &&
+      queryWords.every((qw) => nameWords.some((nw) => nw.startsWith(qw)));
+
+    if (allTokensPrefixMatch) {
+      textScore = 84;
+    } else if (nameNorm.includes(qNorm)) {
+      textScore = 76;
+    } else {
+      for (const alt of aliases) {
+        if (alt !== qNorm && (nameNorm.includes(alt) || extraNorm.includes(alt))) {
+          textScore = Math.max(textScore, 82);
+          break;
+        }
+      }
+
+      if (textScore === 0 && extraNorm.includes(qNorm)) {
+        textScore = 58;
+      }
+
+      if (textScore === 0 && qNorm.length >= 4) {
+        const allFuzzyMatch = queryWords.every((qw) => {
+          if (qw.length < 3) return nameNorm.includes(qw);
+          const maxEdits = qw.length >= 6 ? 2 : 1;
+          return nameWords.some((nw) => {
+            const slice = nw.slice(0, Math.min(nw.length, qw.length + 1));
+            return (
+              boundedEditDistance(qw, nw, maxEdits) <= maxEdits ||
+              boundedEditDistance(qw, slice, 1) <= 1
+            );
+          });
+        });
+        if (allFuzzyMatch) {
+          textScore = 62;
+        }
+      }
+    }
+  }
+
+  if (textScore === 0) return 0;
+
+  let bonus = 0;
+  if (isGtfs) bonus += 10;
+  if (isHub) bonus += 9;
+  if (distanceMeters !== undefined) {
+    if (distanceMeters <= 500) bonus += 14;
+    else if (distanceMeters <= 2000) bonus += 10;
+    else if (distanceMeters <= 8000) bonus += 6;
+    else if (distanceMeters <= 25000) bonus += 3;
+    else if (distanceMeters > 80000) bonus -= 12;
+  }
+
+  return textScore + bonus;
+}
+
 /**
  * Scores how well a transit station/place matches the user's query (0 = no match, 100+ = top match).
  */
@@ -257,6 +364,7 @@ export function searchLocalStopsSmart(
 export function buildHybridSearchSuggestions(params: {
   query: string;
   localStops: RealTransitStop[];
+  preparedStops?: PreparedStop[];
   routes: BusRoute[];
   remoteResults: Array<{
     id: string;
@@ -276,6 +384,7 @@ export function buildHybridSearchSuggestions(params: {
   const {
     query,
     localStops,
+    preparedStops,
     routes,
     remoteResults,
     refLat,
@@ -287,6 +396,8 @@ export function buildHybridSearchSuggestions(params: {
   const q = query.trim();
   const qNorm = normalizeSearchText(q);
   if (!qNorm) return [];
+  const queryWords = qNorm.split(' ').filter(Boolean);
+  const queryAliases = expandQueryAliases(qNorm);
 
   const candidates: UnifiedSearchSuggestion[] = [];
 
@@ -331,24 +442,17 @@ export function buildHybridSearchSuggestions(params: {
   }
 
   // 2. Local Verified GTFS + OSM Stations (0ms instant fuzzy match with stopCode & walking distance!)
-  for (const st of localStops) {
-    const hub = st.isHub ?? isStationHub(st.name, st.agencyPrefix, st.description);
+  const stopsToScan = preparedStops ?? prepareSearchableStops(localStops);
+  for (const p of stopsToScan) {
+    const st = p.stop;
     const dist =
       st.distanceFromUserMeters ??
       Math.round(haversineMeters(refLat, refLon, st.lat, st.lon));
-    const sc = scoreStationMatch(
-      q,
-      st.name,
-      st.stopCode,
-      `${st.agencyPrefix} ${st.description || ''}`,
-      dist,
-      st.source === 'GTFS',
-      hub
-    );
+    const sc = scorePreparedMatch(qNorm, queryWords, queryAliases, p, dist);
     if (sc > 0) {
-      const category: SuggestionCategory = hub
+      const category: SuggestionCategory = p.isHub
         ? 'terminal'
-        : st.source === 'GTFS'
+        : p.isGtfs
         ? 'gtfs_stop'
         : 'osm_stop';
 

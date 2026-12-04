@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import L from 'leaflet';
 import {
   CircleMarker,
   MapContainer,
@@ -27,6 +28,7 @@ import {
   formatMeters,
   getBusTelemetry,
   getCrowdBadgeMeta,
+  getDataSourceBadgeMeta,
 } from '../../utils/transitHelpers';
 import { cn, StatusDot } from '../ui/primitives';
 import {
@@ -69,7 +71,11 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
     savedRoutes,
     selectedRouteId,
     selectedBusIndex,
+    selectedTimelineStopId,
+    setSelectedTimelineStopId,
     lastUpdatedTimestamp,
+    lastLiveFetchAt,
+    apiError,
   } = useTransit();
 
   const [pinMode, setPinMode] = useState<boolean>(false);
@@ -78,6 +84,7 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
     null
   );
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const stopMarkerRefs = useRef<Record<string, L.Marker | null>>({});
 
   useEffect(() => {
     if (!selectedRouteId) return;
@@ -164,6 +171,34 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
 
   const { isOffline } = useNetworkStatus();
   const isTelemetryStale = isOffline || secondsSinceUpdate > 60;
+  const sourceMeta = useMemo(() => {
+    if (!trackedRoute) return null;
+    return getDataSourceBadgeMeta({
+      route: trackedRoute,
+      bus: activeBus,
+      isOffline,
+      lastLiveFetchAt,
+      apiError,
+      nowMs,
+    });
+  }, [activeBus, apiError, isOffline, lastLiveFetchAt, nowMs, trackedRoute]);
+
+  const selectedStopCoords = useMemo<[number, number] | null>(() => {
+    if (!selectedTimelineStopId || !liveTrackingModel) return null;
+    const found = liveTrackingModel.stops.find(
+      (s) => s.id === selectedTimelineStopId
+    );
+    return found ? [found.latitude, found.longitude] : null;
+  }, [liveTrackingModel, selectedTimelineStopId]);
+
+  useEffect(() => {
+    if (!selectedTimelineStopId) return;
+    setFollowBus(false);
+    const marker = stopMarkerRefs.current[selectedTimelineStopId];
+    if (marker) {
+      marker.openPopup();
+    }
+  }, [selectedTimelineStopId]);
 
   const focusedMap = useFocusedJourneyMap(
     previewJourney,
@@ -202,6 +237,7 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
           trackedPolyline={trackedFullPolyline}
           trackedRouteKey={trackedRoute?.id ?? null}
           cameraBoundsPoints={focusedMap.cameraBoundsPoints}
+          selectedStopCoords={selectedStopCoords}
           followTrackedBus={followBus}
           pinMode={pinMode}
           onMapClickPin={(lat, lon) => {
@@ -260,7 +296,16 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
                 <Marker
                   key={`track-stop-${stop.id}-${stop.sequence}`}
                   position={[stop.latitude, stop.longitude]}
-                  icon={createTrackStopIcon(stop.status)}
+                  icon={createTrackStopIcon(
+                    stop.status,
+                    selectedTimelineStopId === stop.id
+                  )}
+                  ref={(m) => {
+                    stopMarkerRefs.current[stop.id] = m;
+                  }}
+                  eventHandlers={{
+                    click: () => setSelectedTimelineStopId(stop.id),
+                  }}
                 >
                   <Popup>
                     <div className="font-sans space-y-1 tabular-nums min-w-[165px]">
@@ -656,6 +701,11 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
             <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-semibold text-emerald-400">
               {trackedRoute.routeNumber}
             </span>
+            {sourceMeta && (
+              <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-200">
+                {sourceMeta.kind}
+              </span>
+            )}
             <Gauge className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
             <span>{liveTrackingModel.speedKmh} km/h</span>
             <span className="text-zinc-500 hidden sm:inline">·</span>
@@ -663,6 +713,11 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
               Next: {liveTrackingModel.nextStopName} (
               {liveTrackingModel.etaNextStopMinutes}m)
             </span>
+            {sourceMeta?.lastUpdatedLabel && (
+              <span className="hidden md:inline text-[10px] text-zinc-400">
+                · {sourceMeta.lastUpdatedLabel}
+              </span>
+            )}
           </div>
           {isTelemetryStale && (
             <div className="flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-zinc-950/95 px-3 py-1.5 text-[11px] font-medium text-amber-300 shadow-elevated">

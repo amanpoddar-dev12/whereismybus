@@ -14,8 +14,10 @@ import {
   formatAccurateEta,
   formatMeters,
   getCrowdBadgeMeta,
+  getDataSourceBadgeMeta,
   inferBusServiceCategory,
 } from '../utils/transitHelpers';
+import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { Badge, cn, StatusDot } from './ui/primitives';
 
 export interface RecommendedRouteCardProps {
@@ -43,7 +45,10 @@ export const RecommendedRouteCard: React.FC<RecommendedRouteCardProps> = ({
     trackBusRoute,
     isRouteSaved,
     toggleSavedRoute,
+    lastLiveFetchAt,
+    apiError,
   } = useTransit();
+  const { isOffline } = useNetworkStatus();
 
   const [expandFullCorridor, setExpandFullCorridor] = useState<boolean>(false);
 
@@ -62,6 +67,13 @@ export const RecommendedRouteCard: React.FC<RecommendedRouteCardProps> = ({
     currentBus.crowdPercent
   );
   const isDelayed = currentBus.delayMinutes > 2;
+  const sourceMeta = getDataSourceBadgeMeta({
+    route,
+    bus: currentBus,
+    isOffline,
+    lastLiveFetchAt,
+    apiError,
+  });
   const etaDisplay = formatAccurateEta(
     currentBus.etaMinutes,
     currentBus.arrivalIso,
@@ -201,6 +213,11 @@ export const RecommendedRouteCard: React.FC<RecommendedRouteCardProps> = ({
             <span className="truncate">{topBadge}</span>
           </Badge>
         )}
+
+        <Badge variant={sourceMeta.variant}>
+          <StatusDot tone={sourceMeta.dotTone} pulse={sourceMeta.kind === 'Live'} />
+          <span>{sourceMeta.kind}</span>
+        </Badge>
 
         <Badge
           variant={category === 'AC' || category === 'Electric' ? 'live' : 'subtle'}

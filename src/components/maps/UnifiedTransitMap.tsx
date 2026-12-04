@@ -219,7 +219,7 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
   return (
     <div
       className={cn(
-        'relative h-full w-full overflow-hidden bg-zinc-100 select-none',
+        'relative isolate h-full w-full overflow-hidden bg-zinc-100 select-none',
         className
       )}
     >
@@ -641,8 +641,8 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
         )}
       </MapContainer>
 
-      {/* Top-Right Map Floating Controls (48px Accessible Touch Targets) */}
-      <div className="pointer-events-auto absolute right-3 top-20 md:top-3 z-[400] flex flex-col gap-2">
+      {/* Top-Right Map Floating Controls (44px+ Accessible Touch Targets) */}
+      <div className="pointer-events-auto absolute right-3 top-3 z-[400] flex flex-col gap-2">
         <button
           type="button"
           onClick={detectUserLocation}
@@ -696,7 +696,7 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
 
       {/* Live Tracked Bus Telemetry Pill on Map */}
       {trackedRoute && liveTrackingModel && crowdMeta && (
-        <div className="pointer-events-none absolute left-3 bottom-24 md:bottom-4 md:top-3 md:bottom-auto z-[400] flex flex-col gap-1.5 max-w-[calc(100%-76px)]">
+        <div className="pointer-events-none absolute left-3 bottom-3 z-[400] flex flex-col gap-1.5 max-w-[calc(100%-24px)] sm:max-w-[calc(100%-160px)]">
           <div className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950/92 px-3 py-2 text-xs font-medium text-white shadow-elevated backdrop-blur-sm tabular-nums">
             <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-semibold text-emerald-400">
               {trackedRoute.routeNumber}
@@ -730,7 +730,7 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
 
       {/* Pin Drop Prompt */}
       {pinMode && (
-        <div className="pointer-events-none absolute top-20 md:top-3 left-1/2 -translate-x-1/2 z-[400] rounded-full bg-zinc-950/95 px-4 py-2 text-xs font-medium text-white shadow-elevated">
+        <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-[400] rounded-full bg-zinc-950/95 px-4 py-2 text-xs font-medium text-white shadow-elevated whitespace-nowrap">
           Tap any point on the map to set your boarding location
         </div>
       )}
@@ -745,7 +745,7 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
             setPendingCenter(null);
             loadStopsInMapBounds(lt, ln);
           }}
-          className="absolute top-20 md:top-3 left-1/2 -translate-x-1/2 z-[400] inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-950 px-4 py-2 text-xs font-semibold text-white shadow-elevated transition-colors hover:bg-zinc-800"
+          className="absolute top-3 left-1/2 -translate-x-1/2 z-[400] inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-950 px-4 py-2 text-xs font-semibold text-white shadow-elevated transition-colors hover:bg-zinc-800"
         >
           <RefreshCw
             className={cn('h-3.5 w-3.5', isLoadingStops && 'animate-spin')}
@@ -756,7 +756,7 @@ export const UnifiedTransitMap: React.FC<UnifiedTransitMapProps> = ({
 
       {/* Planned Journey Preview Pill */}
       {previewJourney && !trackedRoute && (
-        <div className="absolute bottom-24 md:bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-[400] flex items-center justify-between gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/95 px-3.5 py-2.5 text-xs text-white shadow-elevated backdrop-blur-sm">
+        <div className="absolute bottom-3 left-3 right-3 sm:left-auto sm:right-4 z-[400] flex items-center justify-between gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/95 px-3.5 py-2.5 text-xs text-white shadow-elevated backdrop-blur-sm">
           <div className="flex items-center gap-2 min-w-0">
             <Route className="h-4 w-4 text-emerald-400 shrink-0" />
             <span className="font-medium truncate">

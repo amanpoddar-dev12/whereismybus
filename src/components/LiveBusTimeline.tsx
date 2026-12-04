@@ -139,36 +139,41 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
 
   return (
     <div className="flex flex-col bg-canvas text-zinc-900 dark:text-zinc-100 tabular-nums w-full max-w-full overflow-x-clip">
-      {/* Sticky Header Card */}
+      {/* Compact Sticky Top Bar (stays pinned without covering mobile viewport) */}
       <div
         className={cn(
-          'border-b border-border bg-card/95 backdrop-blur-md px-4 py-3.5',
-          !embedded && 'sticky top-0 z-20 pt-safe'
+          'border-b border-border bg-card/95 backdrop-blur-md px-3 sm:px-4 py-2.5 sm:py-3',
+          !embedded && 'sticky top-0 z-30 pt-safe'
         )}
       >
-        <div className="mx-auto max-w-3xl space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        <div className="mx-auto max-w-3xl">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={handleClose}
                 aria-label="Back to routes"
-                className="flex h-12 w-12 min-h-[48px] min-w-[48px] shrink-0 items-center justify-center rounded-xl border border-zinc-300 bg-zinc-100 text-zinc-800 transition-colors hover:bg-zinc-200/80 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-white"
+                className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-zinc-300 bg-zinc-100 text-zinc-800 transition-colors hover:bg-zinc-200/80 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-white"
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
 
-              <div className="flex min-w-[56px] max-w-[74px] shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl bg-zinc-950 dark:bg-zinc-100 px-2.5 py-1.5 text-white dark:text-zinc-950">
-                <span className="max-w-full truncate text-sm font-semibold leading-none">
+              <div className="flex min-w-[52px] max-w-[68px] shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl bg-zinc-950 dark:bg-zinc-100 px-2 py-1.5 text-white dark:text-zinc-950">
+                <span className="max-w-full truncate text-xs sm:text-sm font-semibold leading-none">
                   {tracking.routeNumber}
                 </span>
-                <span className="mt-1 max-w-full truncate text-[9px] uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                <span className="mt-0.5 max-w-full truncate text-[9px] uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
                   {tracking.operator}
                 </span>
               </div>
 
               <div className="min-w-0 flex-1 overflow-hidden">
-                <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="text-xs sm:text-sm font-semibold text-zinc-950 dark:text-white leading-snug truncate">
+                  <span>{tracking.origin}</span>
+                  <ArrowRight className="mx-1 inline h-3 w-3 -mt-0.5 text-zinc-500 dark:text-zinc-500" />
+                  <span>{tracking.destination}</span>
+                </h2>
+                <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden">
                   <Badge
                     variant={
                       tracking.overallStatus === 'DELAYED'
@@ -186,13 +191,13 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
                     />
                     <span>
                       {isOffline
-                        ? 'Scheduled Timetable (Offline)'
+                        ? 'Offline'
                         : tracking.overallStatus === 'DELAYED'
                         ? `Delayed ${tracking.delayMinutes}m`
                         : tracking.overallStatus === 'EARLY'
-                        ? 'Running Early'
+                        ? 'Early'
                         : tracking.overallStatus === 'COMPLETED'
-                        ? 'Arrived Terminal'
+                        ? 'Arrived'
                         : 'On Time'}
                     </span>
                   </Badge>
@@ -203,24 +208,12 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
                     />
                     <span>{sourceMeta.kind}</span>
                   </Badge>
-                  <Badge variant="subtle">{tracking.busCategory}</Badge>
-                  {sourceMeta.lastUpdatedLabel && (
-                    <span className="text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
-                      {sourceMeta.lastUpdatedLabel}
-                    </span>
-                  )}
                 </div>
-
-                <h2 className="mt-1 text-xs sm:text-sm font-semibold text-zinc-950 dark:text-white leading-snug [overflow-wrap:anywhere] line-clamp-2">
-                  <span>{tracking.origin}</span>
-                  <ArrowRight className="mx-1 inline h-3 w-3 -mt-0.5 text-zinc-500 dark:text-zinc-500" />
-                  <span>{tracking.destination}</span>
-                </h2>
               </div>
             </div>
 
-            {/* Right Controls: Bookmark Star + Optional On-Demand "Show Map" Toggle */}
-            <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            {/* Right Controls: Bookmark Star + On-Demand "Show Map" Toggle */}
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => toggleSavedRoute(route)}
@@ -228,7 +221,7 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
                   saved ? 'Remove route from saved' : 'Save favorite route'
                 }
                 className={cn(
-                  'flex h-12 w-12 min-h-[48px] min-w-[48px] items-center justify-center rounded-xl border transition-colors',
+                  'flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border transition-colors',
                   saved
                     ? 'border-amber-300 bg-amber-50 text-amber-600 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-400'
                     : 'border-zinc-300 bg-zinc-100 text-zinc-600 hover:bg-zinc-200/80 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200'
@@ -242,141 +235,30 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
                 aria-pressed={liveMapRequested}
                 onClick={() => setLiveMapRequested(!liveMapRequested)}
                 className={cn(
-                  'inline-flex h-12 min-h-[48px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors',
+                  'inline-flex h-11 min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors',
                   liveMapRequested
                     ? 'border-zinc-950 bg-zinc-950 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-zinc-950'
                     : 'border-zinc-300 bg-zinc-100 text-zinc-950 hover:bg-zinc-200/80 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800'
                 )}
               >
-                <MapIcon className="h-4 w-4 text-emerald-600 dark:text-current" />
-                <span>{liveMapRequested ? 'Hide Map' : 'Show Map'}</span>
+                <MapIcon className="h-4 w-4 text-emerald-600 dark:text-current shrink-0" />
+                <span className="hidden xs:inline sm:inline">
+                  {liveMapRequested ? 'Hide Map' : 'Show Map'}
+                </span>
+                <span className="xs:hidden sm:hidden">
+                  {liveMapRequested ? 'Hide' : 'Map'}
+                </span>
               </button>
             </div>
           </div>
-
-          {/* Current Station & Next Upcoming Station Card with Dynamic ETA Countdown */}
-          <div className="rounded-xl border border-zinc-300 bg-zinc-100/75 dark:border-border dark:bg-zinc-900/70 p-3 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 font-semibold text-zinc-950 dark:text-zinc-100">
-                  <Gauge className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  {tracking.speedKmh} km/h
-                  {sourceMeta.kind !== 'Live' && (
-                    <span className="text-[10px] font-normal text-zinc-500 dark:text-zinc-400">
-                      ({sourceMeta.kind === 'Simulated' ? 'Simulated' : 'Estimated'})
-                    </span>
-                  )}
-                </span>
-                <span className="text-zinc-400 dark:text-zinc-700">·</span>
-                <span className="inline-flex items-center gap-1 text-zinc-700 dark:text-zinc-400">
-                  <Compass className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-500" />
-                  {tracking.bearing}°
-                </span>
-                <span className="text-zinc-400 dark:text-zinc-700">·</span>
-                <span className="font-mono text-[11px] font-medium text-zinc-800 dark:text-zinc-300">
-                  {tracking.vehicleNumber}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-800 dark:text-zinc-300">
-                  <StatusDot tone={crowdMeta.tone} />
-                  {crowdMeta.shortLabel}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setIsSimPaused(!isSimPaused)}
-                  aria-label={isSimPaused ? 'Resume live GPS' : 'Pause live GPS'}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-700 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:text-white"
-                >
-                  {isSimPaused ? (
-                    <Play className="h-3 w-3" />
-                  ) : (
-                    <Pause className="h-3 w-3" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1.5 border-t border-zinc-200 dark:border-border">
-              <div className="rounded-lg bg-card border border-zinc-300 dark:border-border px-3 py-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                  Current Station
-                </div>
-                <div className="mt-0.5 text-xs sm:text-sm font-semibold text-zinc-950 dark:text-white break-words">
-                  {tracking.currentStopName}
-                </div>
-              </div>
-
-              <div className="rounded-lg bg-zinc-950 dark:bg-zinc-800 px-3 py-2 text-white">
-                <div className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
-                  <span>Next Upcoming Stop</span>
-                  <span>in {tracking.etaNextStopMinutes} mins</span>
-                </div>
-                <div className="mt-0.5 text-xs sm:text-sm font-semibold text-white break-words">
-                  {tracking.nextStopName}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Upcoming Trips Strip */}
-          {route.buses.length > 1 && (
-            <div className="flex gap-2 overflow-x-auto pb-0.5 no-scrollbar">
-              {route.buses.slice(0, 5).map((bus, idx) => {
-                const active = idx === selectedBusIndex;
-                const etaObj = formatAccurateEta(
-                  bus.etaMinutes,
-                  bus.arrivalIso,
-                  bus.isTomorrow
-                );
-                return (
-                  <button
-                    key={bus.tripId}
-                    type="button"
-                    onClick={() => setSelectedBusIndex(idx)}
-                    className={cn(
-                      'min-h-[44px] shrink-0 rounded-xl border px-3 py-1.5 text-left transition-colors',
-                      active
-                        ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-                        : 'border-zinc-300 bg-zinc-50 text-zinc-800 hover:border-zinc-400 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700'
-                    )}
-                  >
-                    <div className="flex items-center gap-2 text-xs font-semibold">
-                      <span>{idx === 0 ? 'Active Bus' : `Trip #${idx + 1}`}</span>
-                      <span
-                        className={cn(
-                          active
-                            ? 'text-emerald-400 dark:text-emerald-700'
-                            : 'text-emerald-700 dark:text-emerald-400'
-                        )}
-                      >
-                        {etaObj.compact}
-                      </span>
-                    </div>
-                    <div
-                      className={cn(
-                        'text-[10px] font-mono',
-                        active
-                          ? 'text-zinc-300 dark:text-zinc-600'
-                          : 'text-zinc-600 dark:text-zinc-400'
-                      )}
-                    >
-                      {etaObj.subLabel}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
       </div>
 
-      {/* Contextual On-Demand Interactive Map (Loaded ONLY when user taps "Show Map") */}
+      {/* Contextual On-Demand Interactive Map (isolated z-0 stacking context so Leaflet never bleeds over sticky header) */}
       {liveMapRequested && (
-        <div className="border-b border-border bg-zinc-100 dark:bg-zinc-900">
+        <div className="relative isolate z-0 border-b border-border bg-zinc-100 dark:bg-zinc-900">
           <div className="mx-auto max-w-3xl">
-            <div className="h-[290px] sm:h-[360px] w-full overflow-hidden sm:border-x sm:border-border">
+            <div className="h-[260px] sm:h-[340px] w-full overflow-hidden sm:border-x sm:border-border">
               <Suspense fallback={<MapCanvasSkeleton />}>
                 <LazyUnifiedTransitMap />
               </Suspense>
@@ -386,7 +268,133 @@ export const LiveBusTimeline: React.FC<LiveBusTimelineProps> = ({
       )}
 
       {/* Body Container */}
-      <div className="mx-auto w-full max-w-3xl px-4 py-4 space-y-4 pb-24">
+      <div className="mx-auto w-full max-w-3xl px-3.5 sm:px-4 py-3.5 sm:py-4 space-y-3.5 sm:space-y-4 pb-24">
+        {/* Route Meta, Telemetry & Current/Next Station Card */}
+        <div className="rounded-xl border border-zinc-300 bg-card dark:border-border p-3 space-y-2.5 shadow-subtle">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <Badge variant="subtle">{tracking.busCategory}</Badge>
+              {sourceMeta.lastUpdatedLabel && (
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                  {sourceMeta.lastUpdatedLabel}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1 border-t border-zinc-200 dark:border-border">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 font-semibold text-zinc-950 dark:text-zinc-100">
+                <Gauge className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                {tracking.speedKmh} km/h
+                {sourceMeta.kind !== 'Live' && (
+                  <span className="text-[10px] font-normal text-zinc-500 dark:text-zinc-400">
+                    ({sourceMeta.kind === 'Simulated' ? 'Simulated' : 'Estimated'})
+                  </span>
+                )}
+              </span>
+              <span className="text-zinc-400 dark:text-zinc-700">·</span>
+              <span className="inline-flex items-center gap-1 text-zinc-700 dark:text-zinc-400">
+                <Compass className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-500" />
+                {tracking.bearing}°
+              </span>
+              <span className="text-zinc-400 dark:text-zinc-700">·</span>
+              <span className="font-mono text-[11px] font-medium text-zinc-800 dark:text-zinc-300">
+                {tracking.vehicleNumber}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-800 dark:text-zinc-300">
+                <StatusDot tone={crowdMeta.tone} />
+                {crowdMeta.shortLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsSimPaused(!isSimPaused)}
+                aria-label={isSimPaused ? 'Resume live GPS' : 'Pause live GPS'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-700 hover:text-zinc-950 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:text-white"
+              >
+                {isSimPaused ? (
+                  <Play className="h-3 w-3" />
+                ) : (
+                  <Pause className="h-3 w-3" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1.5 border-t border-zinc-200 dark:border-border">
+            <div className="rounded-lg bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200 dark:border-border px-3 py-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                Current Station
+              </div>
+              <div className="mt-0.5 text-xs sm:text-sm font-semibold text-zinc-950 dark:text-white break-words">
+                {tracking.currentStopName}
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-zinc-950 dark:bg-zinc-800 px-3 py-2 text-white">
+              <div className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+                <span>Next Upcoming Stop</span>
+                <span>in {tracking.etaNextStopMinutes} mins</span>
+              </div>
+              <div className="mt-0.5 text-xs sm:text-sm font-semibold text-white break-words">
+                {tracking.nextStopName}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Upcoming Trips Strip */}
+        {route.buses.length > 1 && (
+          <div className="flex gap-2 overflow-x-auto pb-0.5 no-scrollbar">
+            {route.buses.slice(0, 5).map((bus, idx) => {
+              const active = idx === selectedBusIndex;
+              const etaObj = formatAccurateEta(
+                bus.etaMinutes,
+                bus.arrivalIso,
+                bus.isTomorrow
+              );
+              return (
+                <button
+                  key={bus.tripId}
+                  type="button"
+                  onClick={() => setSelectedBusIndex(idx)}
+                  className={cn(
+                    'min-h-[44px] shrink-0 rounded-xl border px-3 py-1.5 text-left transition-colors',
+                    active
+                      ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                      : 'border-zinc-300 bg-card text-zinc-800 hover:border-zinc-400 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-700'
+                  )}
+                >
+                  <div className="flex items-center gap-2 text-xs font-semibold">
+                    <span>{idx === 0 ? 'Active Bus' : `Trip #${idx + 1}`}</span>
+                    <span
+                      className={cn(
+                        active
+                          ? 'text-emerald-400 dark:text-emerald-700'
+                          : 'text-emerald-700 dark:text-emerald-400'
+                      )}
+                    >
+                      {etaObj.compact}
+                    </span>
+                  </div>
+                  <div
+                    className={cn(
+                      'text-[10px] font-mono',
+                      active
+                        ? 'text-zinc-300 dark:text-zinc-600'
+                        : 'text-zinc-600 dark:text-zinc-400'
+                    )}
+                  >
+                    {etaObj.subLabel}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
         {/* Commuter Quick Actions (48px Touch Targets) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <button
